@@ -1,98 +1,39 @@
 # Lab Analyzer
 
-macOS desktop app for analyzing medical lab reports with a local LLM and RAG pipeline.
+macOS desktop app for analyzing medical lab reports with local LLMs.
 
-The app is built for private, on-device processing: documents, parsed results, vector index,
-profile data, logs, and generated reports are stored locally under macOS Application Support.
+The app is built for private, on-device processing: profile data, medical documents, chats, generated reports, biomarkers are stored locally.
 
 ## Features
 
-- Profile: stores basic user context used in prompts.
-- Model management: downloads and runs approved local GGUF models.
-- Document parsing: imports PDF, PNG, and JPEG reports and parses them with a local VLM.
-- Document filtering: removes non-essential document noise before indexing.
-- RAG chat: retrieves relevant chunks from the local vector DB and answers questions with the local model.
-- Biomarker trends: extracts numeric biomarkers and displays their dynamics over time.
-- Health report: generates a concise medical summary report from parsed documents.
-- Reindexing: rebuilds the vector DB from already parsed/filtered outputs without reparsing files.
-- macOS packaging: builds `.app` and `.dmg` artifacts.
+- My Profile: stores basic user context used in prompts.
+- Models: downloads and runs supported local LLMs.
+- Medical Documents: allows for PDF, PNG, and JPEG reports to be uploaded and saves them in a LLM-understandable format locally on your device.
+- Chat with Documents: retrieves relevant data from your uploaded documents and answers questions with the local model.
+- Health Report: generates a concise medical summary report from parsed documents. Helpful for getting your doctor acquainted with your medical history.
+- Trends: extracts numeric biomarkers and displays their dynamics over time with interactive informative charts.
+- Settings: provides greater control to user, including advanced privacy measures.
 
-## Tech Stack
+## Datasets
 
-- Python 3.12
-- PySide6 for the desktop UI
-- llama.cpp `llama-server` for local LLM/VLM inference
-- GGUF models
-- ChromaDB for the local vector database
-- sentence-transformers for embeddings
-- Jina embeddings as the current embedding model
-- pydantic for typed settings/config validation
-- PyInstaller for macOS app packaging
-- uv for dependency and environment management
+The open synthetic dataset used for evaluation (30 reports across 6 panels and 5 timepoints, with ground-truth biomarker values and chat Q&A pairs) is available at:
+https://drive.google.com/drive/folders/1mQY7hP6vl4UkyA5q8l4BlnCi0QMSXxhn?usp=sharing
 
-## Project Structure
+## Local-first Approach
 
-```text
-lab_test_analysis_with_llm_rag/
-  main.py                  # app entrypoint
-  config/                  # central app config package
-    paths.py               # filesystem layout, dir creation, migrations
-    models.py              # APPROVED_MODELS catalog + helpers
-    settings.py            # AppSettings + persistence (Pydantic + RLock)
-    __init__.py            # re-exports + runtime tunables, format_size
-  core/                    # non-UI logic
-    biomarkers/            # biomarker extraction package
-      store.py             # cache load/save, document helpers
-      units.py             # canonical-unit conversion table
-      aggregate.py         # per-biomarker time-series aggregation
-      extract.py           # BiomarkerExtractionWorker + LLM pipeline
-      __init__.py          # re-exports
-    document_parser.py     # document parsing/filtering pipeline
-    knowledge_base.py      # chunking, embeddings, ChromaDB indexing/retrieval
-    llm_engine.py          # streaming LLM client (chat, RAG, summarize)
-    llm_server.py          # llama-server lifecycle + port selection
-    model_hub.py           # approved model downloads
-    rag_context.py         # retrieved context preparation/compression
-    health_report.py       # medical report generation
-    messages.py            # centralised user-facing error/status strings
-    qthread_utils.py       # StoppableQThread base for workers
-    http_client.py         # cancellable POST + retry helper
-    security.py            # password-protected file encryption
-    file_io.py             # atomic JSON/text writes
-    logger.py              # rotating-file logger + crash hooks
-    user_data.py           # Clear User Data helper
-    macos_compat.py        # macOS version check + app-support dir
-    device_compat.py       # Metal/CPU capability detection
-    llama_setup.py         # bundled llama-server install
-    model_meta.py          # GGUF metadata reading
-    prompts.py             # system prompts (chat, RAG, health report)
-    chat_store.py          # chat persistence
-  ui/                      # PySide6 UI; each section follows the
-    components.py          # `view.py | form.py + controller.py + workers.py`
-    screens.py             # pattern as needed.
-    sections.py
-    styles.py
-    main_window.py
-    chat/                  # document chat
-    documents/             # upload, parse, reindex
-    models/                # model download/selection
-    profile/               # profile form
-    settings/              # app settings
-    health_report/         # report UI
-    biomarkers/            # biomarker trends UI (view + charts)
-    onboarding/            # first-run onboarding
-    security/              # password unlock screen
-assets/
-  icons/                   # in-app UI icons
-  app_icon/                # macOS bundle icon (logo.png + logo.icns)
-bin/                       # local llama-server binary and dylibs
-packaging/                 # macOS packaging scripts/spec
-tests/                     # automated tests
-report/                    # thesis/report sources
-tmp/                       # local dev/debug outputs, ignored by git
-```
+### LLMs
 
-## Current RAG Setup
+- Runtime: llama.cpp `llama-server`, bundled in `bin/` (no external service).
+- Acceleration: Metal on Apple Silicon, CPU fallback on Intel Macs.
+- Downloads: restricted to a curated allowlist of HuggingFace repos; anything else is refused.
+- Vision: multimodal models add an `mmproj` projector to parse report images.
+- Supported models (GGUF, `Q4_K_M`):
+  - `Qwen3.5-9B` — vision, ~6.6 GB — default chat model
+  - `Qwen3.6-35B-A3B` — vision, ~23 GB — selectable as chat default
+  - `GPT-OSS-20B` — text-only, ~11.6 GB
+  - `MedGemma-4B-IT` — vision, ~2.5 GB — document parsing
+
+### RAG
 
 - Embedding model: `jinaai/jina-embeddings-v5-text-small`
 - Chunk size: `500`
@@ -105,7 +46,7 @@ tmp/                       # local dev/debug outputs, ignored by git
   - `chunk_index`
 - Retrieved chunks are compressed before final answer generation.
 
-## Local Data
+### User Data
 
 Runtime data is stored outside the repository:
 
@@ -121,27 +62,21 @@ Runtime data is stored outside the repository:
   profile.json
 ```
 
-The packaged app should not include user medical documents, parsed outputs, eval files, logs,
-settings, or profile data.
+## Setup
 
-## Development Setup
+### Requirements
 
-Install dependencies:
+- macOS 13.0 (Ventura) or newer
+- Apple Silicon (Metal acceleration) or Intel Mac (CPU fallback)
+- Python 3.12+
+- [uv](https://docs.astral.sh/uv/) package manager
 
-```bash
-uv sync
-```
-
-Run the app from source:
+### Installation
 
 ```bash
-uv run lab-analyzer
-```
-
-Alternative direct run:
-
-```bash
-./.venv/bin/python lab_test_analysis_with_llm_rag/main.py
+uv sync                                                    # create env + install deps
+uv run lab-analyzer                                        # run the app from source
+./.venv/bin/python lab_test_analysis_with_llm_rag/main.py  # alternative: run directly
 ```
 
 ## Tests
@@ -170,8 +105,35 @@ xattr -dr com.apple.quarantine "/Applications/Lab Analyzer.app"
 
 Then open the app normally.
 
-## Evaluation Dataset
+## Structure
 
-The open synthetic dataset used for evaluation (30 reports across 6 panels and 5 timepoints, with ground-truth biomarker values and chat Q&A pairs) is available at:
-https://drive.google.com/drive/folders/1mQY7hP6vl4UkyA5q8l4BlnCi0QMSXxhn?usp=sharing
+```text
+.
+├── lab_test_analysis_with_llm_rag/   # main package
+│   ├── main.py                       #   app entrypoint
+│   ├── config/                       #   paths, model catalog, typed settings
+│   ├── core/                         #   non-UI logic: RAG, LLM/VLM, biomarkers, security
+│   └── ui/                           #   PySide6 screens (chat, documents, models, biomarkers)
+├── assets/                           # in-app icons + macOS bundle icon
+├── bin/                              # bundled llama-server binary + dylibs
+├── packaging/                        # macOS PyInstaller spec + build script
+├── eval/                             # evaluation datasets
+├── tests/                            # automated tests
+└── report/                           # thesis/report sources
+```
 
+## Tech Stack
+
+The stack favors fully local, on-device inference — each concern handled by a focused tool.
+
+| Layer            | Choice                           | Why this over alternatives                                |
+| ---------------- | -------------------------------- | --------------------------------------------------------- |
+| Language         | **Python 3.12**                  | Mature ML/PDF ecosystem; matches the bundled tooling      |
+| Desktop UI       | **PySide6 (Qt)**                 | Native widgets; QThread keeps inference off the UI thread |
+| LLM/VLM runtime  | **llama.cpp `llama-server`**     | Local GGUF inference with Metal acceleration, no cloud    |
+| Models           | **GGUF**                         | Quantized models that run fully on-device                 |
+| Vector DB        | **ChromaDB**                     | Embedded, serverless, local persistence                   |
+| Embeddings       | **sentence-transformers · Jina** | On-device chunk embeddings                                |
+| Config/settings  | **pydantic**                     | Typed validation of settings/config                       |
+| Packaging        | **PyInstaller**                  | Self-contained macOS `.app`/`.dmg`                        |
+| Env & deps       | **uv**                           | Fast installs with a real lockfile                        |
