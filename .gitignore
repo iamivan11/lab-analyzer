@@ -1,6 +1,7 @@
 # Temporary files
 tmp/
 unreleased/
+macos_native/
 
 # Tests
 tests/

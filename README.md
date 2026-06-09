@@ -6,13 +6,33 @@ The app is built for private, on-device processing: profile data, medical docume
 
 ## Features
 
-- My Profile: stores basic user context used in prompts.
-- Models: downloads and runs supported local LLMs.
-- Medical Documents: allows for PDF, PNG, and JPEG reports to be uploaded and saves them in a LLM-understandable format locally on your device.
-- Chat with Documents: retrieves relevant data from your uploaded documents and answers questions with the local model.
-- Health Report: generates a concise medical summary report from parsed documents. Helpful for getting your doctor acquainted with your medical history.
-- Trends: extracts numeric biomarkers and displays their dynamics over time with interactive informative charts.
-- Settings: provides greater control to user, including advanced privacy measures.
+- **My Profile**: stores basic user context used in prompts.
+
+  ![My Profile](demo/my_profile.png)
+
+- **Models**: downloads and runs supported local LLMs.
+
+  ![Models](demo/models_mymodels.png)
+
+- **Medical Documents**: allows for PDF, PNG, and JPEG reports to be uploaded and saves them in a LLM-understandable format locally on your device.
+
+  ![Medical Documents](demo/medical_documents.png)
+
+- **Chat with Documents**: retrieves relevant data from your uploaded documents and answers questions with the local model.
+
+  ![Chat with Documents](demo/chat_with_documents.png)
+
+- **Health Report**: generates a concise medical summary report from parsed documents. Helpful for getting your doctor acquainted with your medical history.
+
+  ![Health Report](demo/health_report.png)
+
+- **Trends**: extracts numeric biomarkers and displays their dynamics over time with interactive informative charts.
+
+  ![Trends](demo/trends.png)
+
+- **Settings**: provides greater control to user, including advanced privacy measures.
+
+  ![Settings](demo/settings.png)
 
 ## Datasets
 
