@@ -745,7 +745,7 @@ wheels = [
 ]
 
 [[package]]
-name = "lab-test-analyzer"
+name = "lab-analyzer"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [

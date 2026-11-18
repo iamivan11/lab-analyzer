@@ -96,7 +96,7 @@ Runtime data is stored outside the repository:
 ```bash
 uv sync                                                    # create env + install deps
 uv run lab-analyzer                                        # run the app from source
-./.venv/bin/python lab_test_analysis_with_llm_rag/main.py  # alternative: run directly
+./.venv/bin/python lab_analyzer/main.py  # alternative: run directly
 ```
 
 ## Tests
@@ -129,7 +129,7 @@ Then open the app normally.
 
 ```text
 .
-├── lab_test_analysis_with_llm_rag/   # main package
+├── lab_analyzer/   # main package
 │   ├── main.py                       #   app entrypoint
 │   ├── config/                       #   paths, model catalog, typed settings
 │   ├── core/                         #   non-UI logic: RAG, LLM/VLM, biomarkers, security

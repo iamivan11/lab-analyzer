@@ -6,7 +6,7 @@ from PyInstaller.utils.hooks import collect_submodules
 
 
 ROOT = Path(SPECPATH).parent
-SOURCE_ROOT = ROOT / "lab_test_analysis_with_llm_rag"
+SOURCE_ROOT = ROOT / "lab_analyzer"
 
 datas = []
 if (ROOT / "assets").exists():

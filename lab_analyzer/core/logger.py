@@ -7,7 +7,7 @@ from pathlib import Path
 
 from config import LOGGER_BACKUP_COUNT, LOGGER_LEVEL, LOGGER_MAX_BYTES
 
-_LOGGER_NAME = "lab_test_analyzer"
+_LOGGER_NAME = "lab_analyzer"
 _logger = logging.getLogger(_LOGGER_NAME)
 _logger.setLevel(logging.DEBUG)
 _logger.propagate = False

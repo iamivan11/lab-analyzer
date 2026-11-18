@@ -1,5 +1,5 @@
 [project]
-name = "lab-test-analyzer"
+name = "lab-analyzer"
 version = "0.1.0"
 description = "Desktop application for medical lab test analysis using LLM and RAG"
 requires-python = ">=3.12"
@@ -25,11 +25,11 @@ requires = ["setuptools>=68.0"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
-package-dir = {"" = "lab_test_analysis_with_llm_rag"}
+package-dir = {"" = "lab_analyzer"}
 py-modules = ["config", "main"]
 
 [tool.setuptools.packages.find]
-where = ["lab_test_analysis_with_llm_rag"]
+where = ["lab_analyzer"]
 include = ["core*", "ui*"]
 
 [dependency-groups]
@@ -41,7 +41,7 @@ dev = [
 ]
 
 [tool.pytest.ini_options]
-pythonpath = ["lab_test_analysis_with_llm_rag"]
+pythonpath = ["lab_analyzer"]
 testpaths = ["tests"]
 addopts = "-q"
 
