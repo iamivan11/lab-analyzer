@@ -1,0 +1,86 @@
+//
+//  ModelStore.swift
+//  Lab Analyzer
+//
+//  Observable source of truth for which approved models are installed on
+//  disk, which is loaded, and which is the chat default. Iteration A only
+//  reads local state and performs deletes; download + llama.cpp start
+//  arrive in iteration B.
+//
+
+import Foundation
+import SwiftUI
+
+@Observable
+final class ModelStore {
+    /// IDs of approved models whose primary GGUF exists on disk.
+    private(set) var installedIDs: Set<String> = []
+    /// ID of the currently-loaded model (nil until a server is started in
+    /// iteration B).
+    private(set) var loadedID: String?
+    /// ID of the chat default (persisted; falls back to the system model).
+    var defaultID: String
+
+    private let defaultsKey = "default_model_id"
+
+    init() {
+        defaultID = UserDefaults.standard.string(forKey: defaultsKey)
+            ?? ModelCatalog.systemModelID
+        refresh()
+    }
+
+    /// Rescan the models directory for installed primary GGUFs.
+    func refresh() {
+        var found: Set<String> = []
+        for model in ModelCatalog.all {
+            let nested = AppPaths.modelFileURL(for: model)
+            let legacy = AppPaths.modelsDir.appendingPathComponent(model.modelFile)
+            if FileManager.default.fileExists(atPath: nested.path)
+                || FileManager.default.fileExists(atPath: legacy.path) {
+                found.insert(model.id)
+            }
+        }
+        installedIDs = found
+    }
+
+    func isInstalled(_ model: ApprovedModel) -> Bool {
+        installedIDs.contains(model.id)
+    }
+
+    func isLoaded(_ model: ApprovedModel) -> Bool {
+        loadedID == model.id
+    }
+
+    func isDefault(_ model: ApprovedModel) -> Bool {
+        defaultID == model.id
+    }
+
+    /// The default model can't be deleted — it's the guaranteed fallback.
+    func canDelete(_ model: ApprovedModel) -> Bool {
+        isInstalled(model) && !isDefault(model)
+    }
+
+    func setDefault(_ model: ApprovedModel) {
+        defaultID = model.id
+        UserDefaults.standard.set(model.id, forKey: defaultsKey)
+    }
+
+    /// Reflects which model the running llama-server holds (nil = none).
+    func setLoaded(_ model: ApprovedModel?) {
+        loadedID = model?.id
+    }
+
+    /// Remove a model's whole folder from disk. No-op for the default
+    /// model. (Loaded-model auto-swap is wired up in iteration B.)
+    func delete(_ model: ApprovedModel) {
+        guard canDelete(model) else { return }
+        let dir = AppPaths.modelDir(for: model)
+        try? FileManager.default.removeItem(at: dir)
+        // Legacy flat files, if any.
+        for name in [model.modelFile, model.mmprojLocal].compactMap({ $0 }) {
+            let legacy = AppPaths.modelsDir.appendingPathComponent(name)
+            try? FileManager.default.removeItem(at: legacy)
+        }
+        refresh()
+    }
+}

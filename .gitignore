@@ -1,7 +1,12 @@
 # Temporary files
 tmp/
 unreleased/
-macos_native/
+
+# Swift app: built llama.cpp runtime, Xcode user state
+macos_native/Lab Analyzer/LlamaRuntime/
+xcuserdata/
+*.profraw
+.DS_Store
 
 # Tests
 tests/

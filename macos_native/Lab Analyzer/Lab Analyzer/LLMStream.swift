@@ -1,0 +1,221 @@
+//
+//  LLMStream.swift
+//  Lab Analyzer
+//
+//  Low-level streaming against llama-server's OpenAI-compatible
+//  /v1/chat/completions endpoint. Shared by the chat and the health
+//  report; both just supply messages and read content deltas.
+//
+
+import Foundation
+
+enum LLMStream {
+    /// Retry a transient-failing async operation up to `attempts` times with
+    /// exponential backoff — mirrors the Python http_client.post_with_retries.
+    /// Non-transient errors (HTTP errors, cancellation) propagate immediately.
+    static func withRetries<T>(
+        attempts: Int = 3, _ operation: () async throws -> T
+    ) async throws -> T {
+        var delay: UInt64 = 400_000_000  // 0.4 s
+        var lastError: Error = LlamaError.message("Request failed.")
+        for attempt in 1...attempts {
+            do { return try await operation() }
+            catch is CancellationError { throw CancellationError() }
+            catch {
+                lastError = error
+                if attempt == attempts || !isTransient(error) { throw error }
+                try? await Task.sleep(nanoseconds: delay)
+                delay *= 2
+            }
+        }
+        throw lastError
+    }
+
+    private static func isTransient(_ error: Error) -> Bool {
+        guard let e = error as? URLError else { return false }
+        switch e.code {
+        case .timedOut, .cannotConnectToHost, .networkConnectionLost,
+             .notConnectedToInternet, .cannotFindHost, .dnsLookupFailed,
+             .resourceUnavailable:
+            // Connectivity failures only. .badServerResponse is excluded: for
+            // a local llama-server it means a malformed/unparseable response,
+            // which is usually deterministic — retrying just reproduces it.
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// Stream content deltas for a raw message array.
+    static func stream(
+        messages: [[String: String]], baseURL: URL, maxTokens: Int
+    ) -> AsyncThrowingStream<String, Error> {
+        AsyncThrowingStream { continuation in
+            let task = Task {
+                do {
+                    let body: [String: Any] = [
+                        "model": "local",
+                        "messages": messages,
+                        "stream": true,
+                        "max_tokens": maxTokens,
+                        "chat_template_kwargs": ["enable_thinking": false],
+                    ]
+                    var request = URLRequest(
+                        url: baseURL.appendingPathComponent("v1/chat/completions"))
+                    request.httpMethod = "POST"
+                    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                    request.httpBody = try JSONSerialization.data(withJSONObject: body)
+                    // Large prompts (e.g. a Health Report over every parsed
+                    // document) can spend minutes in prefill before the first
+                    // token. The default 60 s request timeout aborts that with
+                    // -1001; allow up to 10 min of idle, mirroring the Python
+                    // httpx read timeout of 600 s.
+                    request.timeoutInterval = 600
+
+                    // Retry only the connection setup (before any token is
+                    // yielded). A drop mid-stream isn't retried — partial
+                    // output already exists.
+                    let (bytes, response) = try await withRetries {
+                        try await URLSession.shared.bytes(for: request)
+                    }
+                    if let http = response as? HTTPURLResponse, http.statusCode != 200 {
+                        // Drain the body so the server's real reason (e.g.
+                        // "exceeds the available context size") reaches the user.
+                        var body = ""
+                        for try await line in bytes.lines { body += line }
+                        throw LlamaError.message(serverError(status: http.statusCode, body: body))
+                    }
+                    var yielded = false
+                    var finishReason: String?
+                    for try await line in bytes.lines {
+                        try Task.checkCancellation()
+                        guard line.hasPrefix("data:") else { continue }
+                        let payload = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
+                        if payload == "[DONE]" { break }
+                        if let reason = self.finishReason(from: payload) { finishReason = reason }
+                        if let delta = contentDelta(from: payload), !delta.isEmpty {
+                            yielded = true
+                            continuation.yield(delta)
+                        }
+                    }
+                    // Model burned its whole budget on reasoning and emitted no
+                    // content — surface the actionable message instead of an
+                    // empty bubble (mirrors Python's CHAT_TOKEN_LIMIT_NO_RESPONSE).
+                    if !yielded, finishReason == "length" {
+                        continuation.finish(
+                            throwing: FriendlyError(Messages.chatTokenLimitNoResponse))
+                    } else {
+                        continuation.finish()
+                    }
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
+    /// Convenience for a single system + user turn.
+    static func stream(
+        system: String, user: String, baseURL: URL, maxTokens: Int
+    ) -> AsyncThrowingStream<String, Error> {
+        stream(
+            messages: [
+                ["role": "system", "content": system],
+                ["role": "user", "content": user],
+            ],
+            baseURL: baseURL, maxTokens: maxTokens
+        )
+    }
+
+    /// Non-streaming completion that returns the full message content.
+    /// `jsonSchema`, when given, is sent as a strict response_format so the
+    /// model must emit conforming JSON.
+    static func complete(
+        system: String, user: String, baseURL: URL,
+        maxTokens: Int, jsonSchema: [String: Any]? = nil, timeout: TimeInterval = 600
+    ) async throws -> String {
+        var body: [String: Any] = [
+            "model": "local",
+            "messages": [
+                ["role": "system", "content": system],
+                ["role": "user", "content": user],
+            ],
+            "stream": false,
+            "max_tokens": maxTokens,
+            "chat_template_kwargs": ["enable_thinking": false],
+        ]
+        if let jsonSchema {
+            body["response_format"] = [
+                "type": "json_schema",
+                "json_schema": ["name": "schema", "schema": jsonSchema, "strict": true],
+            ]
+        }
+        var request = URLRequest(url: baseURL.appendingPathComponent("v1/chat/completions"))
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        request.timeoutInterval = timeout
+
+        let (data, response) = try await withRetries {
+            try await URLSession.shared.data(for: request)
+        }
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+            let code = (response as? HTTPURLResponse)?.statusCode ?? -1
+            let body = String(data: data, encoding: .utf8) ?? ""
+            throw LlamaError.message(serverError(status: code, body: body))
+        }
+        guard
+            let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+            let choices = obj["choices"] as? [[String: Any]],
+            let message = choices.first?["message"] as? [String: Any],
+            let content = message["content"] as? String
+        else {
+            throw LlamaError.message("Could not read the model's response.")
+        }
+        return content
+    }
+
+    /// Pull llama-server's `error.message` out of a non-200 body, or fall
+    /// back to the status code.
+    static func serverError(status: Int, body: String) -> String {
+        if let data = body.data(using: .utf8),
+           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let error = obj["error"] as? [String: Any],
+           let message = error["message"] as? String, !message.isEmpty {
+            return message
+        }
+        return "Server returned HTTP \(status)."
+    }
+
+    static func contentDelta(from json: String) -> String? {
+        guard
+            let data = json.data(using: .utf8),
+            let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+            let choices = obj["choices"] as? [[String: Any]],
+            let delta = choices.first?["delta"] as? [String: Any],
+            let content = delta["content"] as? String
+        else { return nil }
+        return content
+    }
+
+    /// The `finish_reason` of the first choice, if present in this frame
+    /// (e.g. "stop", "length"). nil for ordinary content frames.
+    static func finishReason(from json: String) -> String? {
+        guard
+            let data = json.data(using: .utf8),
+            let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+            let choices = obj["choices"] as? [[String: Any]],
+            let reason = choices.first?["finish_reason"] as? String
+        else { return nil }
+        return reason
+    }
+}
+
+/// An error whose text is already a finished, user-facing message — the chat
+/// view shows it verbatim instead of running it through the error classifier.
+struct FriendlyError: LocalizedError {
+    let message: String
+    init(_ message: String) { self.message = message }
+    var errorDescription: String? { message }
+}
