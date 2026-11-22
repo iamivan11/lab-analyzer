@@ -30,6 +30,15 @@ private final class FakeEmbedder: TextEmbedder {
     }
 }
 
+/// Returns a fixed vector per text (prefix stripped).
+@MainActor
+private final class TableEmbedder: TextEmbedder {
+    var table: [String: [Double]] = [:]
+    func embed(_ texts: [String]) async throws -> [[Double]] {
+        texts.map { table[String($0.dropFirst(DocumentIndex.embedPrefix.count))] ?? [0] }
+    }
+}
+
 private typealias Doc = (name: String, text: String)
 
 @Suite(.serialized) @MainActor
@@ -213,6 +222,62 @@ struct IndexTests {
         #expect(index.chunks.allSatisfy { !$0.text.hasPrefix(DocumentIndex.embedPrefix) })
         _ = await index.retrieve(query: "question", embedder: fake)
         #expect(fake.calls.last == [DocumentIndex.embedPrefix + "question"])
+    }
+
+    private func savedSources() throws -> [String] {
+        let data = try #require(SecureFile.read(indexFile))
+        return try JSONDecoder().decode([IndexedChunk].self, from: data).map(\.source)
+    }
+
+    @Test func deleteIsOnDiskBeforeRemoveDocumentReturns() async throws {
+        let index = try freshIndex()
+        defer { index.clear() }
+        let fake = FakeEmbedder()
+        await index.sync(documents: [a, b], embedder: fake)
+        index.removeDocument(a.name)
+        #expect(try savedSources() == [b.name])  // no waiting: it is already written
+    }
+
+    @Test func deleteDuringTheStartupLoadReachesTheDisk() async throws {
+        let first = try freshIndex()
+        let fake = FakeEmbedder()
+        await first.sync(documents: [a, b], embedder: fake)
+        defer { first.clear() }
+
+        let reopened = DocumentIndex()  // its load starts after this synchronous test code yields
+        reopened.removeDocument(a.name)  // finds no chunks yet: nothing to drop or save
+        for _ in 0..<100 where reopened.isEmpty { try await Task.sleep(nanoseconds: 20_000_000) }
+        #expect(reopened.indexedSources == [b.name])
+        for _ in 0..<100 where try savedSources() != [b.name] {
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        #expect(try savedSources() == [b.name])
+    }
+
+    @Test func retrievalMatchesBruteForceCosine() async throws {
+        let index = try freshIndex()
+        defer { index.clear() }
+
+        var rng = SplitMix64(state: 7)
+        func random() -> [Double] { (0..<32).map { _ in Double.random(in: -1...1, using: &rng) } }
+        let embedder = TableEmbedder()
+        let docs = (0..<200).map { i -> Doc in
+            embedder.table["doc \(i)"] = random()
+            return ("d\(i).pdf", "doc \(i)")
+        }
+        let query = random()
+        embedder.table["question"] = query
+        await index.sync(documents: docs, embedder: embedder)
+
+        func cosine(_ a: [Double], _ b: [Double]) -> Double {
+            zip(a, b).map(*).reduce(0, +)
+                / (zip(a, a).map(*).reduce(0, +).squareRoot() * zip(b, b).map(*).reduce(0, +).squareRoot())
+        }
+        let expected = docs
+            .sorted { cosine(query, embedder.table[$0.text]!) > cosine(query, embedder.table[$1.text]!) }
+            .prefix(15).map(\.name)
+        let hits = await index.retrieve(query: "question", embedder: embedder)
+        #expect(hits.map(\.source) == Array(expected))
     }
 
     private func parsedFile() -> DocumentFile {

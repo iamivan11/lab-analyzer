@@ -11,15 +11,17 @@
 import Foundation
 import SwiftUI
 
-struct IndexedChunk: Codable {
+nonisolated struct IndexedChunk: Codable, Sendable {
     let source: String
     let text: String
-    let vector: [Double]
+    /// Unit length, so cosine similarity is a plain dot product. On disk: base64
+    /// of packed little-endian Float32 (JSONEncoder's default for `Data`).
+    let vector: [Float]
     var reportDate: String = ""
     var reportType: String = ""
     var chunkIndex: Int = 0
 
-    init(source: String, text: String, vector: [Double],
+    init(source: String, text: String, vector: [Float],
          reportDate: String = "", reportType: String = "", chunkIndex: Int = 0) {
         self.source = source
         self.text = text
@@ -29,16 +31,39 @@ struct IndexedChunk: Codable {
         self.chunkIndex = chunkIndex
     }
 
-    // Custom decoder so an older doc_index.json (without the metadata fields)
-    // still decodes — the synthesized one would throw keyNotFound.
+    private enum CodingKeys: String, CodingKey {
+        case source, text, vector, reportDate, reportType, chunkIndex
+    }
+
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         source = try c.decode(String.self, forKey: .source)
         text = try c.decode(String.self, forKey: .text)
-        vector = try c.decode([Double].self, forKey: .vector)
-        reportDate = try c.decodeIfPresent(String.self, forKey: .reportDate) ?? ""
-        reportType = try c.decodeIfPresent(String.self, forKey: .reportType) ?? ""
-        chunkIndex = try c.decodeIfPresent(Int.self, forKey: .chunkIndex) ?? 0
+        vector = Self.unpack(try c.decode(Data.self, forKey: .vector))
+        reportDate = try c.decode(String.self, forKey: .reportDate)
+        reportType = try c.decode(String.self, forKey: .reportType)
+        chunkIndex = try c.decode(Int.self, forKey: .chunkIndex)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(source, forKey: .source)
+        try c.encode(text, forKey: .text)
+        try c.encode(Self.pack(vector), forKey: .vector)
+        try c.encode(reportDate, forKey: .reportDate)
+        try c.encode(reportType, forKey: .reportType)
+        try c.encode(chunkIndex, forKey: .chunkIndex)
+    }
+
+    // Memory layout is little-endian on every supported host (arm64, x86_64).
+    static func pack(_ vector: [Float]) -> Data {
+        vector.withUnsafeBytes { Data($0) }
+    }
+
+    static func unpack(_ data: Data) -> [Float] {
+        [Float](unsafeUninitializedCapacity: data.count / MemoryLayout<Float>.size) { buffer, count in
+            count = data.copyBytes(to: buffer) / MemoryLayout<Float>.size
+        }
     }
 }
 
@@ -58,7 +83,9 @@ final class DocumentIndex {
         case building(done: Int, total: Int)
     }
 
-    private(set) var chunks: [IndexedChunk] = []
+    private(set) var chunks: [IndexedChunk] = [] { didSet { chunksVersion += 1 } }
+    // Bumped on every change to `chunks`: a save that encoded an older state drops itself.
+    private var chunksVersion = 0
     private(set) var state: State = .idle
     /// Documents whose last embedding failed. Skipped by `sync` (so a chat
     /// send does not re-embed them every time) until an explicit reindex or
@@ -104,11 +131,29 @@ final class DocumentIndex {
 
     init() { reload() }
 
+    /// Loads the saved index in the background. Queued before any build, so a
+    /// build never starts from a half-loaded index.
     func reload() {
-        if let data = SecureFile.read(fileURL),
-           let decoded = try? JSONDecoder().decode([IndexedChunk].self, from: data) {
-            chunks = decoded
+        let at = snapshot
+        Task {
+            await serialized {
+                guard let data = SecureFile.read(self.fileURL),
+                      let loaded = await Self.decode(data),
+                      self.clearCount == at.clearCount else { return }
+                self.chunks = loaded.filter { !self.isRemoved($0.source, since: at) }
+                // A delete that arrived while loading found no chunks to drop: persist it now.
+                if self.chunks.count != loaded.count { await self.save() }
+            }
         }
+    }
+
+    // Off the main actor: decoding tens of MB of JSON would freeze the UI.
+    @concurrent static func decode(_ data: Data) async -> [IndexedChunk]? {
+        try? JSONDecoder().decode([IndexedChunk].self, from: data)
+    }
+
+    @concurrent static func encode(_ chunks: [IndexedChunk]) async -> Data? {
+        try? JSONEncoder().encode(chunks)
     }
 
     /// Parsed markdown of each document that has any text.
@@ -199,7 +244,8 @@ final class DocumentIndex {
             if let vectors, vectors.count == texts.count {
                 chunks.append(contentsOf: zip(texts, vectors).enumerated().map { i, pair in
                     IndexedChunk(
-                        source: doc.name, text: pair.0, vector: pair.1,
+                        source: doc.name, text: pair.0,
+                        vector: EmbeddingService.normalized(pair.1),
                         reportDate: meta.reportDate, reportType: meta.reportType,
                         chunkIndex: i)
                 })
@@ -209,7 +255,7 @@ final class DocumentIndex {
             }
         }
         guard clearCount == at.clearCount else { return }
-        if dirty { save() }
+        if dirty { await save() }
     }
 
     func clear() {
@@ -230,7 +276,9 @@ final class DocumentIndex {
         if chunks.isEmpty {
             try? FileManager.default.removeItem(at: fileURL)
         } else {
-            save()
+            // shortcut: encodes on the main actor so the delete is on disk before
+            // this returns; deletes are rare, move off-main if it ever shows.
+            if let data = try? JSONEncoder().encode(chunks) { SecureFile.write(data, to: fileURL) }
         }
     }
 
@@ -239,11 +287,9 @@ final class DocumentIndex {
         guard !chunks.isEmpty,
               let q = (try? await embedder.embed([Self.embedPrefix + query]))?.first, !q.isEmpty
         else { return [] }
-        return chunks
-            .map { ($0, EmbeddingService.cosineSimilarity(q, $0.vector)) }
-            .sorted { $0.1 > $1.1 }
-            .prefix(topK)
-            .map(\.0)
+        let top = EmbeddingService.topK(
+            topK, of: chunks.map(\.vector), for: EmbeddingService.normalized(q))
+        return top.map { chunks[$0] }
     }
 
     /// Compression prompt for retrieved context (ported from the Python
@@ -314,10 +360,14 @@ final class DocumentIndex {
         return "Relevant excerpts from the patient's documents:\n\n" + raw
     }
 
-    private func save() {
-        if let data = try? JSONEncoder().encode(chunks) {
-            SecureFile.write(data, to: fileURL)
-        }
+    private func save() async {
+        let version = chunksVersion
+        let key = SecureFile.sessionKey
+        guard let data = await Self.encode(chunks), version == chunksVersion,
+              SecureFile.sessionKey == key  // locked or re-keyed meanwhile: never write plaintext
+        else { return }
+        // Encrypt + write stay on the main actor: SecureFile's session key is main-actor state.
+        SecureFile.write(data, to: fileURL)
     }
 
     static func loadMeta(for documentName: String) -> DocMeta {
