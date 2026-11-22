@@ -29,6 +29,13 @@ final class ParseController {
 
     private var queue: [DocumentFile] = []
     private var task: Task<Void, Never>?
+    /// Runs once when a batch ends with at least one newly parsed document.
+    /// The vision model is still loaded then, so indexing overlaps it on GPU
+    /// and memory: accepted, so chat finds the documents already indexed.
+    private var onFinished: (@MainActor () -> Void)?
+    /// Test seam: replaces the vision-model parse + metadata extraction.
+    var parseOverride: ((DocumentFile, URL) async throws
+        -> (markdown: String, meta: (reportDate: String, reportType: String)))?
 
     var isBusy: Bool { task != nil }
 
@@ -49,7 +56,10 @@ final class ParseController {
     /// Queue documents for sequential parsing and start the batch if idle.
     /// Mirrors the Python flow where an upload auto-parses each file and the
     /// document appears in the list once its parse completes.
-    func enqueue(_ files: [DocumentFile], baseURL: URL, gate: LLMGate, retryFailed: Bool = false) {
+    func enqueue(
+        _ files: [DocumentFile], baseURL: URL, gate: LLMGate, retryFailed: Bool = false,
+        onFinished: (@MainActor () -> Void)? = nil
+    ) {
         // When retrying (e.g. a model just loaded after earlier parses failed
         // against a dead server), clear the failed state so they re-queue.
         if retryFailed {
@@ -61,6 +71,7 @@ final class ParseController {
         }
         guard !toAdd.isEmpty else { return }
         queue.append(contentsOf: toAdd)
+        if let onFinished { self.onFinished = onFinished }
         for f in toAdd { states[f.name] = .parsing(done: 0, total: 0) }
         startIfIdle(baseURL: baseURL, gate: gate)
     }
@@ -77,9 +88,13 @@ final class ParseController {
         batchDone = 0
         AppLog.log("PARSE", "batch start: \(queue.count) doc(s) at \(baseURL.absoluteString)")
         task = Task {
+            var parsed = 0
             defer {
                 task = nil; gate.release()
                 batchTotal = 0; batchDone = 0; currentName = nil
+                let finished = onFinished
+                onFinished = nil
+                if parsed > 0 { finished?() }
             }
             while !queue.isEmpty {
                 let file = queue.removeFirst()
@@ -87,15 +102,21 @@ final class ParseController {
                 states[file.name] = .parsing(done: 0, total: 0)
                 do {
                     try Task.checkCancellation()
-                    let markdown = try await DocumentParser.parse(
-                        fileURL: file.url, baseURL: baseURL
-                    ) { done, total in
-                        self.states[file.name] = .parsing(done: done, total: total)
+                    let (markdown, meta): (String, (reportDate: String, reportType: String))
+                    if let parseOverride {
+                        (markdown, meta) = try await parseOverride(file, baseURL)
+                    } else {
+                        markdown = try await DocumentParser.parse(
+                            fileURL: file.url, baseURL: baseURL
+                        ) { done, total in
+                            self.states[file.name] = .parsing(done: done, total: total)
+                        }
+                        meta = try await DocumentParser.extractMetadata(
+                            text: markdown, baseURL: baseURL)
                     }
-                    let meta = try await DocumentParser.extractMetadata(
-                        text: markdown, baseURL: baseURL)
                     try Task.checkCancellation()
                     try save(markdown, meta: meta, for: file)
+                    parsed += 1
                     states[file.name] = .idle
                     AppLog.log("PARSE", "\(file.name): ok")
                 } catch is CancellationError {

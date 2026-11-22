@@ -42,6 +42,14 @@ struct IndexedChunk: Codable {
     }
 }
 
+/// What the index needs from the embedding model (a seam for tests).
+@MainActor
+protocol TextEmbedder: AnyObject {
+    func embed(_ texts: [String]) async throws -> [[Double]]
+}
+
+extension Embedder: TextEmbedder {}
+
 @MainActor
 @Observable
 final class DocumentIndex {
@@ -52,6 +60,16 @@ final class DocumentIndex {
 
     private(set) var chunks: [IndexedChunk] = []
     private(set) var state: State = .idle
+    /// Documents whose last embedding failed. Skipped by `sync` (so a chat
+    /// send does not re-embed them every time) until an explicit reindex or
+    /// a newly parsed document retries them.
+    private(set) var failedSources: Set<String> = []
+
+    /// jina-embeddings-v5-text-small-text-matching is the text-matching
+    /// task model. Its model card examples (vLLM, TEI, llama-server) prefix
+    /// every input with "Document: ", and config_sentence_transformers.json
+    /// sets default_prompt_name = "document". Queries and chunks both get it.
+    static let embedPrefix = "Document: "
 
     /// Source document names currently represented in the index.
     var indexedSources: Set<String> { Set(chunks.map(\.source)) }
@@ -65,12 +83,26 @@ final class DocumentIndex {
         AppPaths.dataDir.appendingPathComponent("doc_index.json")
     }
 
-    init() {
-        if let data = SecureFile.read(fileURL),
-           let decoded = try? JSONDecoder().decode([IndexedChunk].self, from: data) {
-            chunks = decoded
-        }
+    // In-flight build, one at a time (parse, chat send and Reindex can overlap).
+    private var running: Task<Void, Never>?
+    // Bumped by clear(): a build that began earlier must not refill the index.
+    private var clearCount = 0
+    // removeDocument() sequence number per name. A build drops a document
+    // removed after its caller read the document list (even while queued).
+    private var removalCount = 0
+    private var removedAt: [String: Int] = [:]
+
+    /// Index state at the moment a caller read its document list.
+    private struct Snapshot {
+        let clearCount: Int
+        let removalCount: Int
     }
+    private var snapshot: Snapshot { Snapshot(clearCount: clearCount, removalCount: removalCount) }
+    private func isRemoved(_ name: String, since at: Snapshot) -> Bool {
+        (removedAt[name] ?? 0) > at.removalCount
+    }
+
+    init() { reload() }
 
     func reload() {
         if let data = SecureFile.read(fileURL),
@@ -79,36 +111,119 @@ final class DocumentIndex {
         }
     }
 
-    /// Rebuild the whole index from every parsed document on disk, embedding
-    /// chunks with the jina model via the Embedder.
-    func rebuild(documents: [(name: String, text: String)], embedder: Embedder) async {
-        state = .building(done: 0, total: documents.count)
-        var built: [IndexedChunk] = []
-        for (index, doc) in documents.enumerated() {
+    /// Parsed markdown of each document that has any text.
+    static func parsedDocuments(in files: [DocumentFile]) -> [(name: String, text: String)] {
+        files.compactMap { file in
+            guard let text = SecureFile.readString(AppPaths.parsedMarkdownURL(forDocument: file.name)),
+                  !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            else { return nil }
+            return (file.name, text)
+        }
+    }
+
+    /// Rebuild the whole index from every parsed document, embedding chunks
+    /// with the jina model via the Embedder. Retries failed documents too.
+    func rebuild(documents: [(name: String, text: String)], embedder: any TextEmbedder) async {
+        let at = snapshot
+        await serialized {
+            guard self.clearCount == at.clearCount else { return }
+            self.chunks = []
+            self.failedSources = []
+            await self.build(documents, embedder, at, dirty: true)
+        }
+    }
+
+    /// Embed only the documents missing from the index, skipping those whose
+    /// last attempt failed unless `retryFailed`. Returns at once when there is
+    /// nothing to embed, and early when the calling task is cancelled.
+    func sync(
+        documents: [(name: String, text: String)], embedder: any TextEmbedder,
+        retryFailed: Bool = false
+    ) async {
+        let at = snapshot
+        let have = indexedSources
+        if !retryFailed, documents.allSatisfy({
+            have.contains($0.name) || failedSources.contains($0.name)
+        }) { return }
+        await serialized {
+            guard self.clearCount == at.clearCount else { return }
+            if retryFailed { self.failedSources = [] }
+            await self.build(documents, embedder, at, dirty: false)
+        }
+    }
+
+    /// Polls until `done()`; false if the calling task is cancelled first.
+    /// (Awaiting another task's value cannot be interrupted by cancellation.)
+    private func wait(until done: () -> Bool) async -> Bool {
+        while !done() {
+            do { try await Task.sleep(nanoseconds: 50_000_000) } catch { return false }
+        }
+        return true
+    }
+
+    /// Runs `work` after any running build. The build outlives a cancelled
+    /// caller; the caller just stops waiting.
+    private func serialized(_ work: @escaping @MainActor () async -> Void) async {
+        guard await wait(until: { running == nil }) else { return }
+        let task = Task {
+            await work()
+            running = nil
+        }
+        running = task
+        _ = await wait(until: { running != task })
+    }
+
+    private func build(
+        _ documents: [(name: String, text: String)], _ embedder: any TextEmbedder,
+        _ at: Snapshot, dirty: Bool
+    ) async {
+        var dirty = dirty
+        let have = indexedSources
+        let todo = documents.filter {
+            !have.contains($0.name) && !failedSources.contains($0.name)
+                && !isRemoved($0.name, since: at)
+        }
+        defer { state = .idle }
+        for (index, doc) in todo.enumerated() {
+            state = .building(done: index, total: todo.count)
+            guard !isRemoved(doc.name, since: at) else { continue }  // deleted while we worked
             let meta = Self.loadMeta(for: doc.name)
             let texts = Self.chunk(doc.text, size: chunkSize, overlap: chunkOverlap)
-            if let vectors = try? await embedder.embed(texts), vectors.count == texts.count {
-                for (chunkIndex, pair) in zip(texts, vectors).enumerated() {
-                    built.append(IndexedChunk(
+            let vectors: [[Double]]?
+            do { vectors = try await embedder.embed(texts.map { Self.embedPrefix + $0 }) }
+            catch is EmbedderUnavailable { break }  // not this document's fault: stop, mark nothing
+            catch { vectors = nil }
+            // Cleared or deleted while we awaited: don't bring it back.
+            guard clearCount == at.clearCount else { return }
+            guard !isRemoved(doc.name, since: at) else { continue }
+            if let vectors, vectors.count == texts.count {
+                chunks.append(contentsOf: zip(texts, vectors).enumerated().map { i, pair in
+                    IndexedChunk(
                         source: doc.name, text: pair.0, vector: pair.1,
                         reportDate: meta.reportDate, reportType: meta.reportType,
-                        chunkIndex: chunkIndex))
-                }
+                        chunkIndex: i)
+                })
+                dirty = true
+            } else {
+                failedSources.insert(doc.name)
             }
-            state = .building(done: index + 1, total: documents.count)
         }
-        chunks = built
-        save()
-        state = .idle
+        guard clearCount == at.clearCount else { return }
+        if dirty { save() }
     }
 
     func clear() {
         chunks = []
+        failedSources = []
+        clearCount += 1
         try? FileManager.default.removeItem(at: fileURL)
     }
 
     /// Drop all chunks that came from a now-deleted document.
     func removeDocument(_ name: String) {
+        removalCount += 1
+        removedAt[name] = removalCount
+        failedSources.remove(name)
         let before = chunks.count
         chunks.removeAll { $0.source == name }
         guard chunks.count != before else { return }
@@ -120,10 +235,10 @@ final class DocumentIndex {
     }
 
     /// Most relevant chunks for `query`, best first.
-    func retrieve(query: String, embedder: Embedder) async -> [IndexedChunk] {
-        guard !chunks.isEmpty, let q = try? await embedder.embed(query), !q.isEmpty else {
-            return []
-        }
+    func retrieve(query: String, embedder: any TextEmbedder) async -> [IndexedChunk] {
+        guard !chunks.isEmpty,
+              let q = (try? await embedder.embed([Self.embedPrefix + query]))?.first, !q.isEmpty
+        else { return [] }
         return chunks
             .map { ($0, EmbeddingService.cosineSimilarity(q, $0.vector)) }
             .sorted { $0.1 > $1.1 }
@@ -172,7 +287,7 @@ final class DocumentIndex {
     /// budget (the RAG share of the context window, counted by the server's
     /// tokenizer) → compress the packed context with the LLM before injecting it.
     func context(
-        for query: String, embedder: Embedder, baseURL: URL, contextSize: Int
+        for query: String, embedder: any TextEmbedder, baseURL: URL, contextSize: Int
     ) async -> String {
         let hits = await retrieve(query: query, embedder: embedder)
         guard !hits.isEmpty else { return "" }

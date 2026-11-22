@@ -270,11 +270,11 @@ struct ChatView: View {
                 let chatID = chats.currentID
                 var context = profileStore.profile.contextString
                 if useDocuments, !parsedDocuments.isEmpty {
-                    // Keep the index in sync with the parsed documents,
-                    // then pull the most relevant excerpts for this query.
-                    if index.indexedSources != Set(parsedDocuments.map(\.name)) {
-                        await index.rebuild(documents: parsedDocuments, embedder: embedder)
-                    }
+                    // Embed only what parse-time indexing has not covered yet
+                    // (failed documents are skipped), then pull the most
+                    // relevant excerpts for this query.
+                    await index.sync(documents: parsedDocuments, embedder: embedder)
+                    try Task.checkCancellation()  // Stop while waiting on the index
                     let docContext = await index.context(
                         for: prompt, embedder: embedder, baseURL: base, contextSize: ctx)
                     if !docContext.isEmpty {

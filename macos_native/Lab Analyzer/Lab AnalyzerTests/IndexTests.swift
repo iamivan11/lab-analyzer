@@ -1,0 +1,266 @@
+//
+//  IndexTests.swift
+//  Lab AnalyzerTests
+//
+//  DocumentIndex build behaviour (delete/clear mid-build, failed documents,
+//  Jina prompt prefix) and parse-time indexing, with a fake embedder.
+//
+
+import Foundation
+import Testing
+@testable import Lab_Analyzer
+
+@MainActor
+private final class FakeEmbedder: TextEmbedder {
+    var calls: [[String]] = []
+    var failWhenContaining: String?
+    var unavailableWhenContaining: String?
+    var delayNanos: UInt64 = 0
+
+    func embed(_ texts: [String]) async throws -> [[Double]] {
+        calls.append(texts)
+        if delayNanos > 0 { try await Task.sleep(nanoseconds: delayNanos) }
+        if let marker = unavailableWhenContaining, texts.contains(where: { $0.contains(marker) }) {
+            throw EmbedderUnavailable(reason: "server down")
+        }
+        if let marker = failWhenContaining, texts.contains(where: { $0.contains(marker) }) {
+            throw LlamaError.message("embed failed")
+        }
+        return texts.map { [Double($0.count), 1] }
+    }
+}
+
+private typealias Doc = (name: String, text: String)
+
+@Suite(.serialized) @MainActor
+struct IndexTests {
+    private func freshIndex() throws -> DocumentIndex {
+        // doc_index.json lives in the data dir: never touch the real one.
+        try #require(!AppPaths.dataDir.path.contains("Application Support"))
+        let index = DocumentIndex()
+        index.clear()
+        return index
+    }
+
+    private let a: Doc = ("a.pdf", "alpha text")
+    private let b: Doc = ("b.pdf", "beta text")
+
+    private var indexFile: URL { AppPaths.dataDir.appendingPathComponent("doc_index.json") }
+
+    private func waitForFirstCall(_ fake: FakeEmbedder) async throws {
+        while fake.calls.isEmpty { try await Task.sleep(nanoseconds: 10_000_000) }
+    }
+
+    @Test func deleteDuringRebuildDoesNotResurrectTheDocument() async throws {
+        let index = try freshIndex()
+        defer { index.clear() }
+        let fake = FakeEmbedder()
+        fake.delayNanos = 150_000_000
+        let build = Task { await index.rebuild(documents: [a, b], embedder: fake) }
+        try await waitForFirstCall(fake)  // a is embedding
+        index.removeDocument(a.name)
+        await build.value
+        #expect(index.indexedSources == [b.name])
+
+        // Added again afterwards (same name): the next sync indexes it.
+        await index.sync(documents: [a, b], embedder: fake)
+        #expect(index.indexedSources == [a.name, b.name])
+    }
+
+    @Test func deleteWhileQueuedIsNotEmbedded() async throws {
+        let index = try freshIndex()
+        defer { index.clear() }
+        let fake = FakeEmbedder()
+        fake.delayNanos = 150_000_000
+        let first = Task { await index.sync(documents: [a], embedder: fake) }
+        try await waitForFirstCall(fake)
+        let queued = Task { await index.sync(documents: [b], embedder: fake) }
+        try await Task.sleep(nanoseconds: 30_000_000)  // queued behind `first`
+        index.removeDocument(b.name)
+        await first.value
+        await queued.value
+        #expect(index.indexedSources == [a.name])
+        #expect(fake.calls.count == 1)  // beta was never embedded
+    }
+
+    @Test func queuedBuildAfterClearSavesNothing() async throws {
+        let index = try freshIndex()
+        defer { index.clear() }
+        let fake = FakeEmbedder()
+        fake.delayNanos = 150_000_000
+        let first = Task { await index.sync(documents: [a], embedder: fake) }
+        try await waitForFirstCall(fake)
+        let queued = Task { await index.sync(documents: [b], embedder: fake) }
+        try await Task.sleep(nanoseconds: 30_000_000)
+        index.clear()
+        await first.value
+        await queued.value
+        #expect(index.isEmpty)
+        #expect(fake.calls.count == 1)
+        #expect(SecureFile.read(indexFile) == nil)
+    }
+
+    @Test func embedderDownStopsTheBuildAndMarksNothingFailed() async throws {
+        let index = try freshIndex()
+        defer { index.clear() }
+        let fake = FakeEmbedder()
+        let down: Doc = ("down.pdf", "DOWN text")
+        fake.unavailableWhenContaining = "DOWN"
+        await index.sync(documents: [a, down, b], embedder: fake)
+        #expect(index.indexedSources == [a.name])  // stopped at `down`, b not tried
+        #expect(index.failedSources.isEmpty)
+
+        fake.unavailableWhenContaining = nil  // server is back: the next send finishes the job
+        await index.sync(documents: [a, down, b], embedder: fake)
+        #expect(index.indexedSources == [a.name, down.name, b.name])
+    }
+
+    @Test func cancelledWaiterReturnsWhileTheBuildContinues() async throws {
+        let index = try freshIndex()
+        defer { index.clear() }
+        let fake = FakeEmbedder()
+        fake.delayNanos = 400_000_000
+        let build = Task { await index.sync(documents: [a], embedder: fake) }
+        try await waitForFirstCall(fake)
+        let waiter = Task { await index.sync(documents: [b], embedder: fake) }
+        try await Task.sleep(nanoseconds: 30_000_000)
+        waiter.cancel()
+        let start = ContinuousClock.now
+        await waiter.value
+        #expect(ContinuousClock.now - start < .milliseconds(200))
+        await build.value
+        #expect(index.indexedSources == [a.name])  // the build was not cancelled
+        #expect(fake.calls.count == 1)  // the waiter never embedded
+    }
+
+    @Test func nothingMissingDoesNotWaitForARunningBuild() async throws {
+        let index = try freshIndex()
+        defer { index.clear() }
+        let fake = FakeEmbedder()
+        await index.sync(documents: [a], embedder: fake)
+        fake.delayNanos = 400_000_000
+        let build = Task { await index.sync(documents: [a, b], embedder: fake) }
+        while fake.calls.count < 2 { try await Task.sleep(nanoseconds: 10_000_000) }
+        let start = ContinuousClock.now
+        await index.sync(documents: [a], embedder: fake)  // a chat send: a is indexed
+        #expect(ContinuousClock.now - start < .milliseconds(100))
+        await build.value
+    }
+
+    @Test func rebuildWithNothingToEmbedSavesAnEmptyIndex() async throws {
+        let index = try freshIndex()
+        defer { index.clear() }
+        let fake = FakeEmbedder()
+        await index.sync(documents: [a], embedder: fake)
+        #expect(SecureFile.read(indexFile) != nil)
+        await index.rebuild(documents: [], embedder: fake)
+        let data = try #require(SecureFile.read(indexFile))
+        #expect(try JSONDecoder().decode([IndexedChunk].self, from: data).isEmpty)
+    }
+
+    @Test func clearDuringRebuildLeavesTheIndexEmpty() async throws {
+        let index = try freshIndex()
+        defer { index.clear() }
+        let fake = FakeEmbedder()
+        fake.delayNanos = 150_000_000
+        let build = Task { await index.rebuild(documents: [a, b], embedder: fake) }
+        try await waitForFirstCall(fake)
+        index.clear()
+        await build.value
+        #expect(index.isEmpty)
+        #expect(index.state == .idle)
+    }
+
+    @Test func failedDocumentIsNotReembeddedOnEverySend() async throws {
+        let index = try freshIndex()
+        defer { index.clear() }
+        let fake = FakeEmbedder()
+        let bad: Doc = ("bad.pdf", "BAD text")
+        fake.failWhenContaining = "BAD"
+
+        await index.sync(documents: [a, bad], embedder: fake)
+        #expect(index.indexedSources == [a.name])
+        #expect(index.failedSources == [bad.name])
+        let afterFirst = fake.calls.count
+
+        await index.sync(documents: [a, bad], embedder: fake)  // two more chat sends
+        await index.sync(documents: [a, bad], embedder: fake)
+        #expect(fake.calls.count == afterFirst)
+
+        await index.sync(documents: [a, bad], embedder: fake, retryFailed: true)  // new parse
+        #expect(fake.calls.count == afterFirst + 1)
+        await index.rebuild(documents: [a, bad], embedder: fake)  // explicit reindex
+        #expect(fake.calls.count == afterFirst + 3)  // a and bad again
+    }
+
+    @Test func syncEmbedsOnlyWhatIsMissing() async throws {
+        let index = try freshIndex()
+        defer { index.clear() }
+        let fake = FakeEmbedder()
+        await index.sync(documents: [a], embedder: fake)
+        await index.sync(documents: [a, b], embedder: fake)
+        #expect(fake.calls.count == 2)
+        #expect(fake.calls[1].allSatisfy { $0.contains("beta") })
+        #expect(index.indexedSources == [a.name, b.name])
+    }
+
+    @Test func documentAndQueryCarryThePromptPrefixButStoredTextDoesNot() async throws {
+        let index = try freshIndex()
+        defer { index.clear() }
+        let fake = FakeEmbedder()
+        await index.sync(documents: [a], embedder: fake)
+        #expect(fake.calls[0].allSatisfy { $0.hasPrefix(DocumentIndex.embedPrefix) })
+        #expect(index.chunks.allSatisfy { !$0.text.hasPrefix(DocumentIndex.embedPrefix) })
+        _ = await index.retrieve(query: "question", embedder: fake)
+        #expect(fake.calls.last == [DocumentIndex.embedPrefix + "question"])
+    }
+
+    private func parsedFile() -> DocumentFile {
+        DocumentFile(
+            url: URL(fileURLWithPath: "/tmp/idxtest-\(UUID().uuidString).pdf"), sizeBytes: 0)
+    }
+
+    private func waitUntilIdle(_ parser: ParseController) async throws {
+        for _ in 0..<250 where parser.isBusy { try await Task.sleep(nanoseconds: 20_000_000) }
+    }
+
+    private func removeParsed(_ file: DocumentFile) {
+        try? FileManager.default.removeItem(at: AppPaths.parsedMarkdownURL(forDocument: file.name))
+        try? FileManager.default.removeItem(at: AppPaths.parsedMetaURL(forDocument: file.name))
+    }
+
+    @Test func finishedParseBatchTriggersIndexing() async throws {
+        let index = try freshIndex()
+        defer { index.clear() }
+        let fake = FakeEmbedder()
+        let file = parsedFile()
+        defer { removeParsed(file) }
+        let parser = ParseController()
+        parser.parseOverride = { _, _ in ("# Report\nHemoglobin 14 g/dL", ("2024-01-01", "Blood")) }
+
+        // Same wiring as DocumentsView.indexAfterParse.
+        parser.enqueue([file], baseURL: URL(string: "http://127.0.0.1:1")!, gate: LLMGate()) {
+            let docs = DocumentIndex.parsedDocuments(in: [file])
+            Task { await index.sync(documents: docs, embedder: fake, retryFailed: true) }
+        }
+        try await waitUntilIdle(parser)
+        for _ in 0..<100 where index.indexedSources.isEmpty {
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        #expect(index.indexedSources == [file.name])
+        #expect(index.chunks.first?.reportType == "Blood")
+    }
+
+    @Test func failedParseDoesNotTriggerIndexing() async throws {
+        let file = parsedFile()
+        defer { removeParsed(file) }
+        let parser = ParseController()
+        parser.parseOverride = { _, _ in throw LlamaError.message("parse failed") }
+        var fired = 0
+        parser.enqueue([file], baseURL: URL(string: "http://127.0.0.1:1")!, gate: LLMGate()) {
+            fired += 1
+        }
+        try await waitUntilIdle(parser)
+        #expect(fired == 0)
+    }
+}

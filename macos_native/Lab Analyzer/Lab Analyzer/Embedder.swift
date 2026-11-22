@@ -12,6 +12,13 @@
 import AppKit
 import Foundation
 
+/// The embedding model could not be started or reached: a problem with the
+/// embedder, not with the text being embedded.
+struct EmbedderUnavailable: LocalizedError {
+    let reason: String
+    var errorDescription: String? { reason }
+}
+
 @MainActor
 @Observable
 final class Embedder {
@@ -63,7 +70,10 @@ final class Embedder {
     /// Embed a batch of texts. Brings the model + server up on first call.
     func embed(_ texts: [String]) async throws -> [[Double]] {
         guard !texts.isEmpty else { return [] }
-        let base = try await ensureReady()
+        let base: URL
+        do { base = try await ensureReady() }
+        catch let error as CancellationError { throw error }
+        catch { throw EmbedderUnavailable(reason: error.localizedDescription) }
 
         let body: [String: Any] = ["model": "local", "input": texts]
         var request = URLRequest(url: base.appendingPathComponent("v1/embeddings"))
@@ -72,8 +82,14 @@ final class Embedder {
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         request.timeoutInterval = 120
 
-        let (data, response) = try await LLMStream.withRetries {
-            try await URLSession.shared.data(for: request)
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await LLMStream.withRetries {
+                try await URLSession.shared.data(for: request)
+            }
+        } catch let error as URLError {  // server gone or unreachable (cancel is mapped earlier)
+            throw EmbedderUnavailable(reason: error.localizedDescription)
         }
         guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
             let code = (response as? HTTPURLResponse)?.statusCode ?? -1

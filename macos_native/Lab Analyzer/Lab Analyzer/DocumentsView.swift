@@ -17,7 +17,19 @@ struct DocumentsView: View {
     @Environment(BiomarkerStore.self) private var biomarkers
     @Environment(HealthReportStore.self) private var report
     @Environment(DocumentIndex.self) private var index
+    @Environment(Embedder.self) private var embedder
     @State private var importing = false
+
+    /// Run when a parse batch ends: index the new documents now, so chat only
+    /// embeds what is missing. Captures the objects, not the view: parsing
+    /// can outlive this screen.
+    private var indexAfterParse: @MainActor @Sendable () -> Void {
+        let store = store, index = index, embedder = embedder
+        return {
+            let docs = DocumentIndex.parsedDocuments(in: store.files)
+            Task { await index.sync(documents: docs, embedder: embedder, retryFailed: true) }
+        }
+    }
 
     /// Delete a document and every artifact derived from it (parsed text +
     /// meta sidecar via DocumentStore, plus biomarker cache, health-report
@@ -50,6 +62,7 @@ struct DocumentsView: View {
         VStack(spacing: 0) {
             toolbar
             if parser.isBusy { parsingBanner }
+            if let status = indexingStatus { indexingBanner(status) }
             Form {
                 Section {
                     if visibleFiles.isEmpty {
@@ -85,6 +98,10 @@ struct DocumentsView: View {
                     }
                 } header: {
                     Text("\(visibleFiles.count) document(s)")
+                } footer: {
+                    if !index.failedSources.isEmpty {
+                        Text("\(index.failedSources.count) document(s) not indexed")
+                    }
                 }
             }
             .formStyle(.grouped)
@@ -99,7 +116,7 @@ struct DocumentsView: View {
             if case .success(let urls) = result, let base = server.baseURL {
                 // Upload auto-parses; each file shows up once parsed.
                 let added = store.importFiles(urls)
-                parser.enqueue(added, baseURL: base, gate: gate)
+                parser.enqueue(added, baseURL: base, gate: gate, onFinished: indexAfterParse)
             }
         }
         // Parse any document that isn't parsed yet once a model becomes
@@ -109,7 +126,8 @@ struct DocumentsView: View {
             guard let base = server.baseURL, !gate.isBusy, !parser.isBusy else { return }
             let pending = store.files.filter { !parser.isParsed($0) }
             if !pending.isEmpty {
-                parser.enqueue(pending, baseURL: base, gate: gate, retryFailed: true)
+                parser.enqueue(pending, baseURL: base, gate: gate, retryFailed: true,
+                               onFinished: indexAfterParse)
             }
         }
     }
@@ -120,6 +138,25 @@ struct DocumentsView: View {
             Text(parsingStatus).foregroundStyle(.secondary)
             Spacer()
             Button("Cancel", role: .destructive) { parser.cancel() }
+        }
+        .font(.callout)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 10)
+    }
+
+    private var indexingStatus: String? {
+        if let p = embedder.downloadProgress { return "Downloading search model… \(Int(p * 100))%" }
+        if case .building(let done, let total) = index.state {
+            return "Indexing documents… (\(min(done + 1, total))/\(total))"
+        }
+        return nil
+    }
+
+    private func indexingBanner(_ status: String) -> some View {
+        HStack(spacing: 8) {
+            ProgressView().controlSize(.small)
+            Text(status).foregroundStyle(.secondary)
+            Spacer()
         }
         .font(.callout)
         .padding(.horizontal, 20)
@@ -172,4 +209,5 @@ struct DocumentsView: View {
         .environment(BiomarkerStore())
         .environment(HealthReportStore())
         .environment(DocumentIndex())
+        .environment(Embedder())
 }
