@@ -180,6 +180,7 @@ final class LlamaServer {
         stderrPipe = nil
         stderrRing = nil
         baseURL = nil
+        TokenCounter.reset()
         if case .ready = status { status = .idle }
         if case .starting = status { status = .idle }
     }

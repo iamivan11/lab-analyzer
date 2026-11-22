@@ -151,34 +151,43 @@ final class DocumentIndex {
     Return only the compressed medical context.
     """
 
+    static let separator = "\n\n---\n\n"
+
+    /// Leading `entries` (best first) that fit `budget` tokens, separators
+    /// included. The first always stays, even if over budget.
+    static func pack(_ entries: [String], budget: Int, tokens: (String) -> Int) -> [String] {
+        var packed: [String] = []
+        var used = 0
+        for entry in entries {
+            let cost = tokens(entry) + (packed.isEmpty ? 0 : tokens(separator))
+            if !packed.isEmpty, used + cost > budget { break }
+            packed.append(entry)
+            used += cost
+        }
+        return packed
+    }
+
     /// A retrieval context block ready to append to the system prompt.
     /// Mirrors the Python pipeline: retrieve → pack chunks within a token
-    /// budget (~33% of the context window, approximated by chars) → compress
-    /// the packed context with the LLM before injecting it.
+    /// budget (the RAG share of the context window, counted by the server's
+    /// tokenizer) → compress the packed context with the LLM before injecting it.
     func context(
         for query: String, embedder: Embedder, baseURL: URL, contextSize: Int
     ) async -> String {
         let hits = await retrieve(query: query, embedder: embedder)
         guard !hits.isEmpty else { return "" }
 
-        // Pack by a character budget ≈ 33% of context (3 chars/token), the
-        // same fallback budget the Python app uses.
-        let charBudget = max(1000, Int(Double(contextSize) * 3.0 * 0.33))
-        let separator = "\n\n---\n\n"
-        var packed: [String] = []
-        var total = 0
-        for hit in hits {
+        let entries = hits.map { hit in
             var header = "Source: \(hit.source)"
             if !hit.reportDate.isEmpty { header += " | Report date: \(hit.reportDate)" }
             if !hit.reportType.isEmpty { header += " | Report type: \(hit.reportType)" }
             header += " | Chunk index: \(hit.chunkIndex)"
-            let entry = "[\(header)]\n\(hit.text)"
-            let addition = entry.count + (packed.isEmpty ? 0 : separator.count)
-            if !packed.isEmpty, total + addition > charBudget { break }
-            packed.append(entry)
-            total += addition
+            return "[\(header)]\n\(hit.text)"
         }
-        let raw = packed.joined(separator: separator)
+        let tokens = await TokenCounter.for(baseURL).measure(entries + [Self.separator])
+        let packed = Self.pack(
+            entries, budget: ChatService.ragBudget(contextSize: contextSize), tokens: tokens)
+        let raw = packed.joined(separator: Self.separator)
 
         // Compress with the LLM (best-effort; fall back to the raw packing).
         let user = "Question:\n\(query)\n\nRetrieved context:\n\(raw)"

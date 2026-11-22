@@ -51,6 +51,13 @@ struct ChatService {
 
     private static let summaryMaxTokens = 1024
     private static let safetyTokens = 512
+    /// Share of the context window the retrieved document excerpts may take.
+    private static let ragShare = 0.33
+
+    /// Token budget for retrieved excerpts (one number, used by DocumentIndex).
+    static func ragBudget(contextSize: Int) -> Int {
+        max(256, Int(Double(contextSize) * ragShare))
+    }
 
     /// In-memory summary of the oldest `covered` messages of one chat.
     /// `lastID` is the id of message `covered - 1`, to detect a changed history.
@@ -77,18 +84,21 @@ struct ChatService {
             && (l.contains("exceed") || l.contains("size") || l.contains("too long"))
     }
 
-    /// Ceiling division by 3 chars/token — matches the Python
+    /// Fallback estimate when the server can't count (see TokenCounter):
+    /// ceiling division by 3 chars/token — matches the Python
     /// _estimate_tokens (core/llm_engine.py): empty → 0, else ⌈len/3⌉.
     static func estTokens(_ s: String) -> Int { s.isEmpty ? 0 : max(1, (s.count + 2) / 3) }
 
     /// Index of the oldest message kept verbatim: the newest turns that fit
     /// `budget` tokens (the last one always stays), never starting on an
     /// orphaned assistant turn (it joins the summarized part instead).
-    static func windowStart(_ history: [ChatMessage], budget: Int) -> Int {
+    static func windowStart(
+        _ history: [ChatMessage], budget: Int, tokens: (String) -> Int = estTokens
+    ) -> Int {
         var start = history.count
         var used = 0
         for message in history.reversed() {
-            let cost = estTokens(message.content) + 4
+            let cost = tokens(message.content) + 4
             if start < history.count, used + cost > budget { break }
             start -= 1
             used += cost
@@ -105,12 +115,19 @@ struct ChatService {
         (covered <= start ? covered : 0)..<start
     }
 
-    /// Oldest-first chunks of at most `maxTokens` each; one over-long line is cut.
-    static func chunks(of lines: [String], maxTokens: Int) -> [[String]] {
+    /// Oldest-first chunks of at most `maxTokens` each; one over-long line is
+    /// cut in proportion to its token count.
+    static func chunks(
+        of lines: [String], maxTokens: Int, tokens: (String) -> Int = estTokens
+    ) -> [[String]] {
         var result: [[String]] = []
         var used = 0
-        for line in lines.map({ String($0.prefix(maxTokens * 3)) }) {
-            let cost = estTokens(line)
+        for var line in lines {
+            var cost = tokens(line)
+            if cost > maxTokens {
+                line = String(line.prefix(line.count * maxTokens / cost))
+                cost = maxTokens
+            }
             if result.isEmpty || used + cost > maxTokens {
                 result.append([])
                 used = 0
@@ -127,11 +144,11 @@ struct ChatService {
         _ summary: String, messages: ArraySlice<ChatMessage>, contextSize: Int, baseURL: URL
     ) async -> String? {
         var summary = summary
-        // Half the window: estTokens (chars/3) undercounts digits and non-Latin
-        // text, so the margin covers a chunk that is really up to ~2x bigger.
-        let room = max(256, contextSize / 2)
+        // Window minus the prior summary, the new summary and the safety margin.
+        let room = max(256, contextSize - 2 * summaryMaxTokens - safetyTokens)
         let lines = messages.map { "\($0.role == .user ? "USER" : "ASSISTANT"): \($0.content)" }
-        for chunk in chunks(of: lines, maxTokens: room) {
+        let tokens = await TokenCounter.for(baseURL).measure(lines)
+        for chunk in chunks(of: lines, maxTokens: room, tokens: tokens) {
             let prior = summary.isEmpty ? "" : "Summary of earlier turns:\n\(summary)\n\nLater turns:\n"
             guard let next = try? await LLMStream.complete(
                 system: summarizerPrompt,
@@ -159,11 +176,12 @@ struct ChatService {
         let inputBudget = max(0, contextSize - maxTokens - safetyTokens)
         // Aggressive mode (retry after a context overflow): keep only the
         // current turn verbatim and summarize everything else.
-        let budget = aggressive ? 0 : max(0, inputBudget - estTokens(system))
+        let tokens = await TokenCounter.for(baseURL).measure([system] + history.map(\.content))
+        let budget = aggressive ? 0 : max(0, inputBudget - tokens(system))
 
         // If everything fits there is no summary; otherwise reserve room for it.
-        var start = windowStart(history, budget: budget)
-        if start > 0 { start = windowStart(history, budget: budget - summaryMaxTokens) }
+        var start = windowStart(history, budget: budget, tokens: tokens)
+        if start > 0 { start = windowStart(history, budget: budget - summaryMaxTokens, tokens: tokens) }
 
         var apiMessages: [[String: String]] = [["role": "system", "content": system]]
         if start > 0 {
