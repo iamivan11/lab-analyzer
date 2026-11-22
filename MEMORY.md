@@ -40,4 +40,4 @@ Source: `macos_native/Lab Analyzer/Lab Analyzer/`. Runtime script: `macos_native
 
 - Refresh the model catalog (`Model.swift`).
 - Test manually with real PDFs.
-- Sign with a Developer ID and notarize the DMG.
+- Releases stay ad-hoc signed: the owner has no Apple Developer ID (paid) and will not get one soon. `make-dmg.sh` keeps the notarize path for later.
