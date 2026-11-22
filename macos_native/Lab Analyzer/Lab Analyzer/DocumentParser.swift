@@ -91,13 +91,20 @@ enum DocumentParser {
 
     /// Best-effort report metadata extraction. Returns empty strings on any
     /// failure — metadata is supplementary, not required.
+    /// Only cancellation propagates, so a cancelled parse saves nothing.
     static func extractMetadata(
         text: String, baseURL: URL
-    ) async -> (reportDate: String, reportType: String) {
-        guard let content = try? await LLMStream.complete(
-            system: metadataPrompt, user: text, baseURL: baseURL, maxTokens: 256),
-            let obj = jsonObject(content)
-        else { return ("", "") }
+    ) async throws -> (reportDate: String, reportType: String) {
+        let content: String
+        do {
+            content = try await LLMStream.complete(
+                system: metadataPrompt, user: text, baseURL: baseURL, maxTokens: 256)
+        } catch let cancel as CancellationError {
+            throw cancel
+        } catch {
+            return ("", "")
+        }
+        guard let obj = jsonObject(content) else { return ("", "") }
         let date = normalizeReportDate((obj["report_date"] as? String) ?? "")
         let type = ((obj["report_type"] as? String) ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -136,24 +143,38 @@ enum DocumentParser {
         for (index, jpeg) in images.enumerated() {
             try Task.checkCancellation()
             let text = try await extract(jpeg: jpeg, baseURL: baseURL)
-            pages.append(text)
+            pages.append(try await sanitize(page: text, baseURL: baseURL))
             let done = index + 1
             await MainActor.run { onPage(done, images.count) }
         }
-        let raw = pages.joined(separator: "\n\n")
+        return pages.joined(separator: "\n\n")
+    }
 
-        // Second pass: strip administrative noise and keep clinical content +
-        // tables (mirrors the Python filtering_output step). Best-effort —
-        // fall back to the raw parse if it fails or returns suspiciously
-        // little (a sign the cleaning truncated real content).
-        try Task.checkCancellation()
-        if let cleaned = try? await LLMStream.complete(
-            system: sanitizationPrompt, user: raw, baseURL: baseURL, maxTokens: maxOutputTokens),
-           !cleaned.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-           cleaned.count >= raw.count * 2 / 5 {
-            return cleaned
+    /// Second pass: strip administrative noise and keep clinical content +
+    /// tables (mirrors the Python filtering_output step). Runs per page so
+    /// one capped call can never silently drop later pages. Best-effort —
+    /// any failure keeps the page's raw text; only cancellation propagates.
+    private static func sanitize(page raw: String, baseURL: URL) async throws -> String {
+        guard !raw.isEmpty else { return raw }
+        do {
+            let (cleaned, reason) = try await LLMStream.completion(
+                system: sanitizationPrompt, user: raw, baseURL: baseURL,
+                maxTokens: maxOutputTokens)
+            return keepSanitized(cleaned, finishReason: reason, raw: raw) ? cleaned : raw
+        } catch let cancel as CancellationError {
+            throw cancel
+        } catch {
+            return raw
         }
-        return raw
+    }
+
+    /// Accept the cleaned text only if the model finished cleanly ("stop")
+    /// and kept at least 40% of the raw length (less suggests real content
+    /// was dropped).
+    static func keepSanitized(_ cleaned: String, finishReason: String?, raw: String) -> Bool {
+        finishReason == "stop"
+            && !cleaned.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && cleaned.count >= raw.count * 2 / 5
     }
 
     // MARK: Rendering

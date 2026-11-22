@@ -92,9 +92,10 @@ final class ParseController {
                     ) { done, total in
                         self.states[file.name] = .parsing(done: done, total: total)
                     }
-                    try save(markdown, for: file)
-                    let meta = await DocumentParser.extractMetadata(text: markdown, baseURL: baseURL)
-                    saveMeta(meta, for: file)
+                    let meta = try await DocumentParser.extractMetadata(
+                        text: markdown, baseURL: baseURL)
+                    try Task.checkCancellation()
+                    try save(markdown, meta: meta, for: file)
                     states[file.name] = .idle
                     AppLog.log("PARSE", "\(file.name): ok")
                 } catch is CancellationError {
@@ -117,14 +118,21 @@ final class ParseController {
         task?.cancel()
     }
 
-    private func save(_ markdown: String, for file: DocumentFile) throws {
-        SecureFile.writeString(markdown, to: AppPaths.parsedMarkdownURL(forDocument: file.name))
-    }
-
-    private func saveMeta(_ meta: (reportDate: String, reportType: String), for file: DocumentFile) {
+    /// Writes the metadata sidecar, then the markdown — the markdown's
+    /// existence is what marks the document parsed, so a failed write leaves
+    /// it unparsed rather than half-saved.
+    private func save(
+        _ markdown: String, meta: (reportDate: String, reportType: String), for file: DocumentFile
+    ) throws {
+        let metaURL = AppPaths.parsedMetaURL(forDocument: file.name)
         let doc = DocMeta(reportDate: meta.reportDate, reportType: meta.reportType)
-        if let data = try? JSONEncoder().encode(doc) {
-            SecureFile.write(data, to: AppPaths.parsedMetaURL(forDocument: file.name))
+        guard let data = try? JSONEncoder().encode(doc),
+              SecureFile.write(data, to: metaURL),
+              SecureFile.writeString(markdown, to: AppPaths.parsedMarkdownURL(forDocument: file.name))
+        else {
+            try? FileManager.default.removeItem(at: metaURL)
+            throw LlamaError.message(
+                "Could not save the parsed document. Check free disk space and try again.")
         }
     }
 }

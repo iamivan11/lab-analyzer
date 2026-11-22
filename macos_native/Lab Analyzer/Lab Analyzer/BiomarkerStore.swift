@@ -85,17 +85,24 @@ final class BiomarkerStore {
         task = Task {
             defer { task = nil; gate.release() }
             var result: [String: DocEntry] = [:]
+            var failed = 0
             do {
                 for (index, doc) in documents.enumerated() {
                     try Task.checkCancellation()
-                    let measurements = try await extract(text: doc.text, baseURL: baseURL, maxTokens: maxTokens)
-                    result[Self.docHash(doc.text)] = DocEntry(sourceDoc: doc.name, measurements: measurements)
+                    if let entry = try await extractEntry(doc, baseURL: baseURL) {
+                        result[Self.docHash(doc.text)] = entry
+                    } else {
+                        failed += 1
+                    }
                     state = .extracting(done: index + 1, total: documents.count)
                 }
-                byDocHash = result
-                await canonicalize(baseURL: baseURL, maxTokens: maxTokens)
-                save()
-                state = .idle
+                // If every document failed, keep the previous cache.
+                if !result.isEmpty {
+                    byDocHash = result
+                    await canonicalize(baseURL: baseURL, maxTokens: maxTokens)
+                    save()
+                }
+                state = Self.finalState(failed: failed, total: documents.count)
             } catch is CancellationError {
                 state = .idle
             } catch {
@@ -117,19 +124,21 @@ final class BiomarkerStore {
         state = .extracting(done: 0, total: newDocs.count)
         task = Task {
             defer { task = nil; gate.release() }
+            var failed = 0
             do {
                 for hash in removed { byDocHash[hash] = nil }
                 for (index, doc) in newDocs.enumerated() {
                     try Task.checkCancellation()
-                    let measurements = try await extract(
-                        text: doc.text, baseURL: baseURL, maxTokens: maxTokens)
-                    byDocHash[Self.docHash(doc.text)] = DocEntry(
-                        sourceDoc: doc.name, measurements: measurements)
+                    if let entry = try await extractEntry(doc, baseURL: baseURL) {
+                        byDocHash[Self.docHash(doc.text)] = entry
+                    } else {
+                        failed += 1
+                    }
                     state = .extracting(done: index + 1, total: newDocs.count)
                 }
                 await canonicalize(baseURL: baseURL, maxTokens: maxTokens)
                 save()
-                state = .idle
+                state = Self.finalState(failed: failed, total: newDocs.count)
             } catch is CancellationError {
                 save()
                 state = .idle
@@ -137,6 +146,15 @@ final class BiomarkerStore {
                 state = .failed(error.localizedDescription)
             }
         }
+    }
+
+    /// Final state of a run: skipped documents are reported by count. They
+    /// are not cached, so a Generate/Refresh retries them.
+    static func finalState(failed: Int, total: Int) -> State {
+        failed == 0 ? .idle : .failed(
+            "Biomarkers could not be extracted from \(failed) of \(total) document(s): "
+            + "the model's output was cut off or unreadable. "
+            + "The other documents are saved; run Refresh or Generate to retry.")
     }
 
     /// True when some current document isn't in the cache, or a cached
@@ -260,22 +278,43 @@ final class BiomarkerStore {
         return (try? JSONSerialization.jsonObject(with: Data(slice.utf8))) as? [String: Any]
     }
 
-    private func extract(text: String, baseURL: URL, maxTokens: Int) async throws -> [Measurement] {
-        let content = try await LLMStream.complete(
+    /// Output budget for one document's strict-JSON extraction. Long panels
+    /// need far more than the chat answer-detail limit; not a user setting.
+    static let extractionMaxTokens = 8192
+
+    /// The model's output for a document was truncated or undecodable.
+    private struct UnusableOutput: Error {}
+
+    /// nil when the document's output was unusable: skip it, don't cache it.
+    /// Other errors (server down, HTTP) still abort the run.
+    private func extractEntry(
+        _ doc: (name: String, text: String), baseURL: URL
+    ) async throws -> DocEntry? {
+        do {
+            let measurements = try await extract(text: doc.text, baseURL: baseURL)
+            return DocEntry(sourceDoc: doc.name, measurements: measurements)
+        } catch is UnusableOutput {
+            return nil
+        }
+    }
+
+    private func extract(text: String, baseURL: URL) async throws -> [Measurement] {
+        let (content, finishReason) = try await LLMStream.completion(
             system: Biomarkers.extractionPrompt, user: text,
-            baseURL: baseURL, maxTokens: maxTokens, jsonSchema: Biomarkers.schema
+            baseURL: baseURL, maxTokens: Self.extractionMaxTokens, jsonSchema: Biomarkers.schema
         )
-        // Throw (rather than return []) on an unparseable response so a
-        // FAILED extraction isn't cached as a successful empty result and
+        // Throw (rather than return []) on a truncated or unparseable response
+        // so a FAILED extraction isn't cached as a successful empty result and
         // permanently suppressed from retry. A genuine `{"measurements": []}`
         // still returns [] and caches correctly.
-        guard let data = content.data(using: .utf8),
+        guard finishReason == "stop",
+              let data = content.data(using: .utf8),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let raw = obj["measurements"]
-        else { throw LlamaError.message("Biomarker extraction returned unreadable output.") }
-        let measurementsData = try JSONSerialization.data(withJSONObject: raw)
-        guard let measurements = try? JSONDecoder().decode([Measurement].self, from: measurementsData)
-        else { throw LlamaError.message("Biomarker extraction returned invalid measurements.") }
+              let raw = obj["measurements"],
+              JSONSerialization.isValidJSONObject(raw),
+              let measurementsData = try? JSONSerialization.data(withJSONObject: raw),
+              let measurements = try? JSONDecoder().decode([Measurement].self, from: measurementsData)
+        else { throw UnusableOutput() }
         return measurements
     }
 

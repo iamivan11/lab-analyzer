@@ -36,4 +36,21 @@ struct Lab_AnalyzerTests {
         await #expect(throws: CancellationError.self) { try await task.value }
     }
 
+    @Test func sanitizedPageKeptOnlyOnCleanStopAndEnoughText() {
+        let raw = String(repeating: "x", count: 100)
+        let ok = String(repeating: "x", count: 60)
+        #expect(DocumentParser.keepSanitized(ok, finishReason: "stop", raw: raw))
+        #expect(!DocumentParser.keepSanitized(ok, finishReason: "length", raw: raw))
+        #expect(!DocumentParser.keepSanitized(ok, finishReason: nil, raw: raw))
+        #expect(!DocumentParser.keepSanitized(String(repeating: "x", count: 39), finishReason: "stop", raw: raw))
+        #expect(!DocumentParser.keepSanitized("  \n", finishReason: "stop", raw: raw))
+    }
+
+    @MainActor
+    @Test func extractionFinalStateReportsFailedCount() {
+        #expect(BiomarkerStore.finalState(failed: 0, total: 3) == .idle)
+        guard case .failed(let message) = BiomarkerStore.finalState(failed: 2, total: 5)
+        else { Issue.record("expected .failed"); return }
+        #expect(message.contains("2 of 5"))
+    }
 }

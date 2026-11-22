@@ -144,6 +144,18 @@ enum LLMStream {
         system: String, user: String, baseURL: URL,
         maxTokens: Int, jsonSchema: [String: Any]? = nil, timeout: TimeInterval = 600
     ) async throws -> String {
+        try await completion(
+            system: system, user: user, baseURL: baseURL, maxTokens: maxTokens,
+            jsonSchema: jsonSchema, timeout: timeout
+        ).content
+    }
+
+    /// Like `complete`, plus the server's `finish_reason` ("stop" = finished
+    /// cleanly, "length" = truncated at `maxTokens`).
+    static func completion(
+        system: String, user: String, baseURL: URL,
+        maxTokens: Int, jsonSchema: [String: Any]? = nil, timeout: TimeInterval = 600
+    ) async throws -> (content: String, finishReason: String?) {
         var body: [String: Any] = [
             "model": "local",
             "messages": [
@@ -182,7 +194,7 @@ enum LLMStream {
         else {
             throw LlamaError.message("Could not read the model's response.")
         }
-        return content
+        return (content, choices.first?["finish_reason"] as? String)
     }
 
     /// Pull llama-server's `error.message` out of a non-200 body, or fall
