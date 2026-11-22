@@ -21,6 +21,9 @@ struct RootView: View {
     @Environment(BiomarkerStore.self) private var biomarkerStore
     @Environment(DocumentIndex.self) private var documentIndex
     @Environment(HealthReportStore.self) private var healthReport
+    @Environment(ModelStore.self) private var modelStore
+    @Environment(LlamaServer.self) private var server
+    @Environment(SettingsStore.self) private var settings
 
     var body: some View {
         Group {
@@ -34,6 +37,16 @@ struct RootView: View {
         }
         .onChange(of: security.isLocked) { _, locked in
             if !locked { reloadStores() }
+        }
+        // Launch auto-load; re-runs once unlocked / onboarded.
+        .task(id: security.isLocked || !appState.onboardingComplete) {
+            guard let model = ModelStore.autoLoadModel(
+                defaultID: modelStore.defaultID, installed: modelStore.installedIDs,
+                loadedID: modelStore.loadedID, locked: security.isLocked,
+                onboarded: appState.onboardingComplete,
+                memoryBytes: ProcessInfo.processInfo.physicalMemory
+            ) else { return }
+            await modelStore.load(model, on: server, contextSize: settings.contextSize)
         }
     }
 

@@ -16,7 +16,6 @@ struct ModelsView: View {
     @Environment(SettingsStore.self) private var settings
     @Environment(LLMGate.self) private var gate
     @State private var tab: Tab = .myModels
-    @State private var loadingID: String?
 
     enum Tab: String, CaseIterable, Identifiable {
         case myModels = "My Models"
@@ -72,7 +71,7 @@ struct ModelsView: View {
     }
 
     private func loadSubtitle(for model: ApprovedModel) -> String? {
-        if loadingID == model.id { return "Loading…" }
+        if store.loadingID == model.id { return "Loading…" }
         if store.isLoaded(model) {
             if case .failed(let msg) = server.status { return msg }
             return "Loaded"
@@ -87,12 +86,12 @@ struct ModelsView: View {
                 server.stop()
                 store.setLoaded(nil)
             }
-            .disabled(loadingID != nil || gate.isBusy)
-        } else if loadingID == model.id {
+            .disabled(store.isLoading || gate.isBusy)
+        } else if store.loadingID == model.id {
             ProgressView().controlSize(.small)
         } else {
             Button("Load") { load(model) }
-                .disabled(loadingID != nil || gate.isBusy)
+                .disabled(store.isLoading || gate.isBusy)
         }
     }
 
@@ -107,7 +106,7 @@ struct ModelsView: View {
         // Deleting the loaded model swaps to the default, which would pull
         // the server out from under in-flight work — block while the LLM is
         // busy, like the Python is_llm_busy gate.
-        .disabled(!store.canDelete(model) || loadingID != nil || gate.isBusy)
+        .disabled(!store.canDelete(model) || store.isLoading || gate.isBusy)
         .help(store.isDefault(model)
               ? "Default model — cannot be deleted"
               : "Delete")
@@ -128,16 +127,7 @@ struct ModelsView: View {
 
     private func load(_ model: ApprovedModel) {
         guard !gate.isBusy else { return }
-        loadingID = model.id
-        Task {
-            defer { loadingID = nil }
-            do {
-                try await server.start(model: model, contextSize: settings.contextSize)
-                store.setLoaded(model)
-            } catch {
-                store.setLoaded(nil)
-            }
-        }
+        Task { await store.load(model, on: server, contextSize: settings.contextSize) }
     }
 
     // MARK: Download

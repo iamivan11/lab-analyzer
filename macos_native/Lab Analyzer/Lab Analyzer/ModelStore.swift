@@ -18,6 +18,8 @@ final class ModelStore {
     /// ID of the currently-loaded model (nil until a server is started in
     /// iteration B).
     private(set) var loadedID: String?
+    /// ID of the model being loaded right now (one load at a time, any caller).
+    private(set) var loadingID: String?
     /// ID of the chat default (persisted; falls back to the system model).
     var defaultID: String {
         didSet { UserDefaults.standard.set(defaultID, forKey: defaultsKey) }
@@ -48,6 +50,8 @@ final class ModelStore {
         loadedID == model.id
     }
 
+    var isLoading: Bool { loadingID != nil }
+
     func isDefault(_ model: ApprovedModel) -> Bool {
         defaultID == model.id
     }
@@ -66,6 +70,50 @@ final class ModelStore {
     /// Reflects which model the running llama-server holds (nil = none).
     func setLoaded(_ model: ApprovedModel?) {
         loadedID = model?.id
+    }
+
+    /// The one load path (Models tab, launch auto-load, parse swap): start the
+    /// server and record the model as loaded; clear it when the start fails.
+    func load(_ model: ApprovedModel, on server: LlamaServer, contextSize: Int) async {
+        guard !isLoading else { return }
+        loadingID = model.id
+        defer { loadingID = nil }
+        do {
+            try await server.start(model: model, contextSize: contextSize)
+            setLoaded(model)
+        } catch {
+            setLoaded(nil)
+        }
+    }
+
+    /// Model to load at launch: the saved default, when it is installed,
+    /// nothing is loaded yet, and its download size is within 0.75 x RAM (a
+    /// bigger one could stall the Mac at launch; Load in Models stays allowed).
+    /// Not while locked or onboarding. Mirrors try_load_saved_model
+    /// (lab_analyzer/ui/models/controller.py:12-17).
+    static func autoLoadModel(
+        defaultID: String, installed: Set<String>, loadedID: String?,
+        locked: Bool, onboarded: Bool, memoryBytes: UInt64
+    ) -> ApprovedModel? {
+        guard !locked, onboarded, loadedID == nil, installed.contains(defaultID),
+              let model = ModelCatalog.model(id: defaultID),
+              Double(model.downloadSizeBytes) <= 0.75 * Double(memoryBytes)
+        else { return nil }
+        return model
+    }
+
+    /// Model to parse documents with: the loaded one if multimodal, else the
+    /// installed multimodal default, else the first installed multimodal model
+    /// in catalog order; nil = none usable (a text-only model never parses).
+    /// Mirrors EnsureVisionModelWorker (lab_analyzer/ui/documents/workers.py:108-170).
+    static func parseModel(
+        loadedID: String?, defaultID: String, installed: Set<String>
+    ) -> ApprovedModel? {
+        if let loaded = loadedID.flatMap(ModelCatalog.model(id:)), loaded.isMultimodal {
+            return loaded
+        }
+        let vision = ModelCatalog.all.filter { $0.isMultimodal && installed.contains($0.id) }
+        return vision.first { $0.id == defaultID } ?? vision.first
     }
 
     /// Remove a model's whole folder from disk. No-op for the default

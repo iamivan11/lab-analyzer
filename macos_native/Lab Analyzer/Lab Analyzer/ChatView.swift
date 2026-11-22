@@ -29,6 +29,17 @@ struct ChatView: View {
     @State private var renamingChat: UUID?
     @State private var renameText = ""
 
+    /// System-prompt block telling the model the user has no parsed documents, so it
+    /// does not invent lab values. Wording ported verbatim from
+    /// lab_analyzer/core/llm_engine.py:264-270.
+    static func knowledgeBaseNote(useDocuments: Bool, noDocuments: Bool) -> String {
+        guard useDocuments, noDocuments else { return "" }
+        return "--- KNOWLEDGE BASE STATUS ---\n"
+            + "The user has not uploaded any lab test documents yet. If their question "
+            + "requires historical lab data, tell them to upload documents via the "
+            + "Documents window in the app, then retry the question."
+    }
+
     private var parsedDocuments: [(name: String, text: String)] {
         documents.files.compactMap { file in
             let url = AppPaths.parsedMarkdownURL(forDocument: file.name)
@@ -269,11 +280,12 @@ struct ChatView: View {
                 let ctx = server.contextSize
                 let chatID = chats.currentID
                 var context = profileStore.profile.contextString
-                if useDocuments, !parsedDocuments.isEmpty {
+                let docs = parsedDocuments
+                if useDocuments, !docs.isEmpty {
                     // Embed only what parse-time indexing has not covered yet
                     // (failed documents are skipped), then pull the most
                     // relevant excerpts for this query.
-                    await index.sync(documents: parsedDocuments, embedder: embedder)
+                    await index.sync(documents: docs, embedder: embedder)
                     try Task.checkCancellation()  // Stop while waiting on the index
                     let docContext = await index.context(
                         for: prompt, embedder: embedder, baseURL: base, contextSize: ctx)
@@ -281,6 +293,8 @@ struct ChatView: View {
                         context += (context.isEmpty ? "" : "\n\n") + docContext
                     }
                 }
+                let note = Self.knowledgeBaseNote(useDocuments: useDocuments, noDocuments: docs.isEmpty)
+                if !note.isEmpty { context += (context.isEmpty ? "" : "\n\n") + note }
                 // Build messages, summarizing older turns if the chat is long.
                 var apiMessages = await ChatService.prepareMessages(
                     history: history, profileContext: context,

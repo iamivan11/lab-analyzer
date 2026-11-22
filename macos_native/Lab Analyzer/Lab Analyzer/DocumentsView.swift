@@ -18,7 +18,12 @@ struct DocumentsView: View {
     @Environment(HealthReportStore.self) private var report
     @Environment(DocumentIndex.self) private var index
     @Environment(Embedder.self) private var embedder
+    @Environment(ModelStore.self) private var modelStore
+    @Environment(SettingsStore.self) private var settings
     @State private var importing = false
+    /// Result of the last upload attempt (refusal / failure).
+    @State private var notice: String?
+    private static let visionNotice = "Parsing needs a vision model."
 
     /// Run when a parse batch ends: index the new documents now, so chat only
     /// embeds what is missing. Captures the objects, not the view: parsing
@@ -39,6 +44,44 @@ struct DocumentsView: View {
         biomarkers.removeDocument(file.name)
         report.removeDocument(file.name)
         index.removeDocument(file.name)
+    }
+
+    private var unparsedFiles: [DocumentFile] { store.files.filter { !parser.isParsed($0) } }
+
+    private var parseModel: ApprovedModel? {
+        ModelStore.parseModel(
+            loadedID: modelStore.loadedID, defaultID: modelStore.defaultID,
+            installed: modelStore.installedIDs)
+    }
+
+    /// Import first, so a selection is never dropped; then parse every
+    /// unparsed document. Parsing needs a multimodal model: keep the loaded
+    /// one, else swap to the installed default; refuse when neither exists.
+    /// Mirrors EnsureVisionModelWorker (lab_analyzer/ui/documents/workers.py:108-170).
+    private func importAndParse(_ urls: [URL]) async {
+        store.importFiles(urls)
+        guard !unparsedFiles.isEmpty, !modelStore.isLoading else { return }
+        guard let model = parseModel else { notice = Self.visionNotice; return }
+        if modelStore.loadedID != model.id || server.baseURL == nil {
+            guard !gate.isBusy else { notice = Messages.modelBusy; return }
+            await modelStore.load(model, on: server, contextSize: settings.contextSize)
+        }
+        guard let base = server.baseURL else {
+            if case .failed(let msg) = server.status { notice = msg } else { notice = Messages.modelNotLoaded }
+            return
+        }
+        notice = nil
+        parser.enqueue(unparsedFiles, baseURL: base, gate: gate, retryFailed: true,
+                       onFinished: indexAfterParse)
+    }
+
+    /// The loading line comes from the store, so every load (Models, launch,
+    /// parse swap) shows the same way; else the last upload result.
+    private var statusLine: String? {
+        if let m = modelStore.loadingID.flatMap(ModelCatalog.model(id:)) {
+            return "Loading \(m.displayName)…"
+        }
+        return notice
     }
 
     private func purgeAll() {
@@ -62,38 +105,33 @@ struct DocumentsView: View {
         VStack(spacing: 0) {
             toolbar
             if parser.isBusy { parsingBanner }
+            if let statusLine {
+                Text(statusLine).font(.callout).foregroundStyle(.secondary)
+                    .padding(.horizontal, 20).padding(.vertical, 10)
+            }
             if let status = indexingStatus { indexingBanner(status) }
             Form {
                 Section {
-                    if visibleFiles.isEmpty {
-                        Text(server.baseURL == nil
-                             ? "Load a model in Models, then Upload lab reports to parse them."
-                             : "No documents yet — click Upload to add lab reports.")
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .center)
-                            .padding(.vertical, 8)
-                    } else {
-                        ForEach(visibleFiles) { file in
-                            HStack(alignment: .center, spacing: 8) {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(file.name)
-                                    Text(subtitle(for: file))
-                                        .font(.caption).foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                if parser.isParsed(file) {
-                                    Image(systemName: "checkmark.circle").foregroundStyle(.green)
-                                }
-                                Button(role: .destructive) {
-                                    purge(file)
-                                } label: {
-                                    Image(systemName: "minus.circle").imageScale(.large)
-                                }
-                                .buttonStyle(.borderless)
-                                .tint(.red)
-                                .disabled(parser.isBusy)
-                                .help("Delete")
+                    ForEach(visibleFiles) { file in
+                        HStack(alignment: .center, spacing: 8) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(file.name)
+                                Text(subtitle(for: file))
+                                    .font(.caption).foregroundStyle(.secondary)
                             }
+                            Spacer()
+                            if parser.isParsed(file) {
+                                Image(systemName: "checkmark.circle").foregroundStyle(.green)
+                            }
+                            Button(role: .destructive) {
+                                purge(file)
+                            } label: {
+                                Image(systemName: "minus.circle").imageScale(.large)
+                            }
+                            .buttonStyle(.borderless)
+                            .tint(.red)
+                            .disabled(parser.isBusy)
+                            .help("Delete")
                         }
                     }
                 } header: {
@@ -113,22 +151,21 @@ struct DocumentsView: View {
             allowedContentTypes: DocumentStore.allowedTypes,
             allowsMultipleSelection: true
         ) { result in
-            if case .success(let urls) = result, let base = server.baseURL {
-                // Upload auto-parses; each file shows up once parsed.
-                let added = store.importFiles(urls)
-                parser.enqueue(added, baseURL: base, gate: gate, onFinished: indexAfterParse)
-            }
+            if case .success(let urls) = result { Task { await importAndParse(urls) } }
         }
         // Parse any document that isn't parsed yet once a model becomes
         // available — covers files uploaded during onboarding and retries
         // earlier failures (e.g. parses that hit a server that wasn't up).
         .task(id: server.baseURL) {
-            guard let base = server.baseURL, !gate.isBusy, !parser.isBusy else { return }
-            let pending = store.files.filter { !parser.isParsed($0) }
-            if !pending.isEmpty {
-                parser.enqueue(pending, baseURL: base, gate: gate, retryFailed: true,
-                               onFinished: indexAfterParse)
-            }
+            let pending = unparsedFiles
+            guard !pending.isEmpty else { return }
+            guard parseModel != nil else { notice = Self.visionNotice; return }
+            guard let base = server.baseURL, !gate.isBusy, !parser.isBusy,
+                  modelStore.loadedID.flatMap(ModelCatalog.model(id:))?.isMultimodal == true
+            else { return }
+            notice = nil
+            parser.enqueue(pending, baseURL: base, gate: gate, retryFailed: true,
+                           onFinished: indexAfterParse)
         }
     }
 
@@ -183,8 +220,8 @@ struct DocumentsView: View {
                 Text("Upload").frame(width: 80)
             }
             .buttonStyle(.borderedProminent)
-            .disabled(server.baseURL == nil || parser.isBusy)
-            .help(server.baseURL == nil ? "Load a model in Models first" : "Upload lab reports")
+            .disabled(parser.isBusy || modelStore.isLoading)
+            .help("Upload lab reports")
             Button(role: .destructive) { purgeAll() } label: {
                 Text("Delete All").frame(width: 80)
             }
@@ -210,4 +247,6 @@ struct DocumentsView: View {
         .environment(HealthReportStore())
         .environment(DocumentIndex())
         .environment(Embedder())
+        .environment(ModelStore())
+        .environment(SettingsStore())
 }
