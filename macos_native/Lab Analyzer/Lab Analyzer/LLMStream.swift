@@ -53,7 +53,7 @@ enum LLMStream {
         }
     }
 
-    /// Body for the text chat calls. Qwen3.5/3.6 think by default; thinking
+    /// Body for every chat and vision call. Qwen3.5/3.6 think by default; thinking
     /// off keeps the whole token budget for the answer. `jsonSchema`, when
     /// given, is enforced server-side (strict response_format) and sends no
     /// presence penalty, which would punish the repeated JSON keys.

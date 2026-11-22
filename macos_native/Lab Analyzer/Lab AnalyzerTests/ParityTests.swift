@@ -31,17 +31,29 @@ struct ParityTests {
         #expect(pick(installed: [vision], loaded: text) == nil)
     }
 
-    @Test func autoLoadSkipsAModelOverThreeQuartersOfRAM() {
+    @Test func autoLoadNeedsAtLeastTheModelsMinimumMemory() {
         func pick(_ id: String, gigabytes: UInt64) -> String? {
             ModelStore.autoLoadModel(
                 defaultID: id, installed: [id], loadedID: nil, locked: false,
                 onboarded: true, memoryBytes: gigabytes << 30)?.id
         }
-        let big = "qwen36_35b_a3b_vision"  // 18.3 GB download
-        #expect(pick(vision, gigabytes: 16) == vision)  // 6.6 GB <= 12 GB
-        #expect(pick(vision, gigabytes: 8) == nil)  // 6.6 GB > 6 GB
-        #expect(pick(big, gigabytes: 32) == big)  // 18.3 GB <= 24 GB
-        #expect(pick(big, gigabytes: 16) == nil)
+        let q8 = "qwen35_9b_q8_vision"
+        let big = "qwen36_35b_a3b_vision"
+        #expect(pick(vision, gigabytes: 16) == vision)
+        #expect(pick(vision, gigabytes: 8) == nil)
+        #expect(pick(q8, gigabytes: 24) == q8)
+        #expect(pick(q8, gigabytes: 16) == nil)
+        #expect(pick(big, gigabytes: 32) == big)
+        #expect(pick(big, gigabytes: 24) == nil)
+    }
+
+    @Test func removedSavedDefaultFallsBackToTheSystemModelAndIsPersisted() {
+        let key = "default_model_id"
+        let old = UserDefaults.standard.object(forKey: key)
+        defer { UserDefaults.standard.set(old, forKey: key) }  // nil removes the key
+        UserDefaults.standard.set("gpt_oss_20b", forKey: key)
+        #expect(ModelStore().defaultID == ModelCatalog.systemModelID)
+        #expect(UserDefaults.standard.string(forKey: key) == ModelCatalog.systemModelID)
     }
 
     @Test func parseModelKeepsLoadedVisionElseFallsBackToInstalledDefault() {

@@ -28,8 +28,10 @@ final class ModelStore {
     private let defaultsKey = "default_model_id"
 
     init() {
-        defaultID = UserDefaults.standard.string(forKey: defaultsKey)
-            ?? ModelCatalog.systemModelID
+        let saved = UserDefaults.standard.string(forKey: defaultsKey)
+        defaultID = saved.flatMap { ModelCatalog.model(id: $0)?.id } ?? ModelCatalog.systemModelID
+        // didSet does not run in init: persist the fallback for a removed model.
+        if let saved, saved != defaultID { UserDefaults.standard.set(defaultID, forKey: defaultsKey) }
         refresh()
     }
 
@@ -87,8 +89,8 @@ final class ModelStore {
     }
 
     /// Model to load at launch: the saved default, when it is installed,
-    /// nothing is loaded yet, and its download size is within 0.75 x RAM (a
-    /// bigger one could stall the Mac at launch; Load in Models stays allowed).
+    /// nothing is loaded yet, and the Mac has at least its `minMemoryGB` of RAM
+    /// (a bigger one could stall the Mac at launch; Load in Models stays allowed).
     /// Not while locked or onboarding. Mirrors try_load_saved_model
     /// (lab_analyzer/ui/models/controller.py:12-17).
     static func autoLoadModel(
@@ -97,7 +99,7 @@ final class ModelStore {
     ) -> ApprovedModel? {
         guard !locked, onboarded, loadedID == nil, installed.contains(defaultID),
               let model = ModelCatalog.model(id: defaultID),
-              Double(model.downloadSizeBytes) <= 0.75 * Double(memoryBytes)
+              memoryBytes >= UInt64(model.minMemoryGB) << 30
         else { return nil }
         return model
     }

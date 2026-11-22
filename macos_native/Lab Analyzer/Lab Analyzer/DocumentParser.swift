@@ -276,19 +276,15 @@ enum DocumentParser {
 
     private static func extract(jpeg: Data, page: Int, baseURL: URL) async throws -> String {
         let dataURI = "data:image/jpeg;base64,\(jpeg.base64EncodedString())"
-        let body: [String: Any] = [
-            "model": "local",
-            "messages": [[
+        let body = LLMStream.requestBody(
+            messages: [[
                 "role": "user",
                 "content": [
                     ["type": "image_url", "image_url": ["url": dataURI]],
                     ["type": "text", "text": extractionPrompt],
                 ],
             ]],
-            "stream": false,
-            "max_tokens": maxOutputTokens,
-            "chat_template_kwargs": ["enable_thinking": false],
-        ]
+            maxTokens: maxOutputTokens, stream: false)
 
         var request = URLRequest(url: baseURL.appendingPathComponent("v1/chat/completions"))
         request.httpMethod = "POST"

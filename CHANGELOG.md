@@ -17,6 +17,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Simplify the screens: shorter sidebar labels, fewer tips and placeholders.
 - Ask for confirmation before the delete-all actions and before you disable protection.
 - Reload the model when you change the context size.
+- Offer new models: Qwen3.5-9B Q4_K_M (default, 16 GB Macs), Qwen3.5-9B Q8_0 (24 GB), Qwen3.6-35B-A3B UD-IQ4_XS (32 GB) and MedGemma 1.5 4B. Load a model at launch only when the Mac has its minimum memory.
+- Fall back to the default model when the saved default is no longer offered.
 
 ### Fixed
 
@@ -34,3 +36,4 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - The Python/PySide6 app and its PyInstaller packaging. Version 4.1.1 stays in the git history and in its GitHub release.
 - Intel Mac and macOS 13 support.
+- The GPT-OSS-20B and MedGemma 1 (4B-IT) models.

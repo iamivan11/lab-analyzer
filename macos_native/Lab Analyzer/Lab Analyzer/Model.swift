@@ -26,6 +26,9 @@ struct ApprovedModel: Identifiable, Hashable {
     /// The model's native maximum context length (from its GGUF metadata).
     /// Used as the default context to load with, matching the Python app.
     let contextLength: Int
+    /// Smallest Mac RAM (GB) this model runs well on. It loads at launch only
+    /// when the Mac has at least this much.
+    let minMemoryGB: Int
 
     var isMultimodal: Bool { mmprojFile != nil }
 
@@ -41,7 +44,7 @@ enum ModelCatalog {
     /// Order preserved from APPROVED_MODELS. Sizes: model + projector, from the
     /// HuggingFace API. `displayName` is the on-disk folder, so it must be unique.
     static let all: [ApprovedModel] = [
-        // 16 GB Macs (default).
+        // Default.
         ApprovedModel(
             id: "qwen35_9b_vision",
             displayName: "Qwen3.5-9B",
@@ -50,9 +53,9 @@ enum ModelCatalog {
             mmprojFile: "mmproj-F16.gguf",
             mmprojLocal: "mmproj-Qwen3.5-9B-F16.gguf",
             downloadSizeBytes: 6_598_688_544,
-            contextLength: 262_144
+            contextLength: 262_144,
+            minMemoryGB: 16
         ),
-        // 24 GB Macs.
         ApprovedModel(
             id: "qwen35_9b_q8_vision",
             displayName: "Qwen3.5-9B Q8_0",
@@ -61,9 +64,10 @@ enum ModelCatalog {
             mmprojFile: "mmproj-F16.gguf",
             mmprojLocal: "mmproj-Qwen3.5-9B-F16.gguf",
             downloadSizeBytes: 10_445_668_128,
-            contextLength: 262_144
+            contextLength: 262_144,
+            minMemoryGB: 24
         ),
-        // 32 GB Macs. The projector comes from ggml-org's repo.
+        // The projector comes from ggml-org's repo.
         ApprovedModel(
             id: "qwen36_35b_a3b_vision",
             displayName: "Qwen3.6-35B-A3B",
@@ -73,7 +77,8 @@ enum ModelCatalog {
             mmprojLocal: "mmproj-Qwen3.6-35B-A3B-Q8_0.gguf",
             mmprojRepoId: "ggml-org/Qwen3.6-35B-A3B-GGUF",
             downloadSizeBytes: 18_344_704_096,
-            contextLength: 262_144
+            contextLength: 262_144,
+            minMemoryGB: 32
         ),
         ApprovedModel(
             id: "medgemma_15_4b_it",
@@ -83,7 +88,8 @@ enum ModelCatalog {
             mmprojFile: "mmproj-F16.gguf",
             mmprojLocal: "mmproj-MedGemma-1.5-4B-F16.gguf",
             downloadSizeBytes: 3_341_147_200,
-            contextLength: 131_072
+            contextLength: 131_072,
+            minMemoryGB: 16
         ),
     ]
 
