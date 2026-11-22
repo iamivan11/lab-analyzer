@@ -27,6 +27,34 @@ struct Lab_AnalyzerTests {
         #expect(LLMStream.finishReason(from: last) == "length")
     }
 
+    // Exact shape seen from Qwen3.5 with thinking off: the page text, a stray
+    // </think>, then the page text again.
+    @Test func leakedThinkBlockIsStripped() {
+        let page = "REPORT\n| Test | Result |\n| ALT | 31 |"
+        let leaked = page + "\n</think>\n\n" + page
+        #expect(LLMStream.stripThink(leaked) == page)
+        #expect(LLMStream.stripThink("<think>\nreasoning\n</think>\n\nanswer") == "answer")
+        #expect(LLMStream.stripThink("a</think>b</think>\n c") == "c")  // last tag wins
+        #expect(LLMStream.stripThink(page) == page)  // no tag: untouched
+        #expect(LLMStream.stripThink("answer </think>") == "")
+    }
+
+    @Test func streamedLeakResetsOnceTheTagArrives() {
+        // Tag split across deltas: "</thi" + "nk>".
+        var s = LLMStream.ThinkStripper()
+        var shown = ""
+        for delta in ["AB", "C</thi", "nk>\n\n", "AB", "C"] {
+            let out = s.push(delta)
+            if out.reset { shown = "" }
+            shown += out.text
+        }
+        #expect(shown == "ABC")
+
+        var plain = LLMStream.ThinkStripper()
+        let out = plain.push("no tag")
+        #expect(!out.reset && out.text == "no tag")
+    }
+
     // No server needed: a cancelled task must throw, not end quietly.
     @Test func streamThrowsCancellationErrorWhenCancelled() async {
         let task = Task {

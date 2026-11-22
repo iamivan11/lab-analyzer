@@ -63,6 +63,9 @@ enum Biomarkers {
     - For rows with several values/dimensions, emit a separate object for \
     each value (e.g. left testis length, width, volume become separate).
     - Translate non-English names, panels, units, and dates into English.
+    - Cyrillic "мк" means micro (µ) and "м" means milli: "мкМЕ/мл" is \
+    "µIU/mL", "мкмоль/л" is "µmol/L", "ммоль/л" is "mmol/L". Never turn a \
+    micro unit into a milli unit.
     - Keep "BUN", "urea nitrogen" and "blood urea nitrogen" named "BUN"; never \
     rename them to "Urea". Use "Urea" only when the report says urea itself.
     - Each element has exactly these keys:

@@ -312,6 +312,6 @@ enum DocumentParser {
         guard choices.first?["finish_reason"] as? String == "stop" else {
             throw LlamaError.message("Page \(page) cut off at the output limit; document not saved.")
         }
-        return content.trimmingCharacters(in: .whitespacesAndNewlines)
+        return LLMStream.stripThink(content).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }

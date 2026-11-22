@@ -118,6 +118,8 @@ final class LlamaServer {
             // Offload all layers to Metal on Apple Silicon.
             "--n-gpu-layers", "999",
             "--no-webui",
+            // Thinking is never wanted (every request also sends enable_thinking=false).
+            "--reasoning", "off",
             // Single-user app: one slot, smaller batches to keep Metal
             // activation memory bounded (mirrors the Python launch).
             "--parallel", "1",
@@ -130,7 +132,8 @@ final class LlamaServer {
             "--ubatch-size", "512",
         ]
         if let mmprojURL {
-            args.append(contentsOf: ["--mmproj", mmprojURL.path])
+            // Qwen-VL needs >= 1024 tokens per image for accurate grounding (the server warns without it).
+            args.append(contentsOf: ["--mmproj", mmprojURL.path, "--image-min-tokens", "1024"])
         }
 
         let proc = Process()

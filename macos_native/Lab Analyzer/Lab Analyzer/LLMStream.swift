@@ -78,15 +78,43 @@ enum LLMStream {
         return body
     }
 
+    /// Qwen3.5 sometimes leaks a think block into `content` although thinking is
+    /// off, e.g. "<answer>\n</think>\n\n<answer again>". Keep only the text after
+    /// the last "</think>" (this also drops a leading "<think>...</think>").
+    static func stripThink(_ text: String) -> String {
+        guard let close = text.range(of: "</think>", options: .backwards) else { return text }
+        return String(text[close.upperBound...].drop(while: \.isWhitespace))
+    }
+
+    /// `stripThink` for a stream. Text before a "</think>" is already shown when
+    /// the tag arrives, so `reset` tells the caller to discard what it showed.
+    struct ThinkStripper {
+        private var raw = ""
+        private var shown = ""
+        private var leaked = false
+
+        mutating func push(_ delta: String) -> (reset: Bool, text: String) {
+            raw += delta
+            // A tag finished by this delta starts at most 7 characters before it.
+            if !leaked, raw.suffix(delta.count + 7).contains("</think>") { leaked = true }
+            guard leaked else { shown += delta; return (false, delta) }
+            let clean = LLMStream.stripThink(raw)
+            defer { shown = clean }
+            if clean.hasPrefix(shown) { return (false, String(clean.dropFirst(shown.count))) }
+            return (true, clean)
+        }
+    }
+
     /// Stream content deltas for a raw message array into `onDelta`; returns
     /// the server's `finish_reason` ("stop", "length", ...) so callers can
     /// detect truncation. Throws `CancellationError` when the task is
     /// cancelled — an AsyncThrowingStream would just end silently, which
-    /// callers cannot tell from completion.
+    /// callers cannot tell from completion. `onReset` fires when a leaked think
+    /// block makes already-delivered text void (see `ThinkStripper`).
     @discardableResult
     static func stream(
         messages: [[String: String]], baseURL: URL, maxTokens: Int,
-        onDelta: (String) -> Void
+        onReset: () -> Void = {}, onDelta: (String) -> Void
     ) async throws -> String? {
         do {
             let body = requestBody(messages: messages, maxTokens: maxTokens, stream: true)
@@ -117,6 +145,7 @@ enum LLMStream {
             }
             var yielded = false
             var finishReason: String?
+            var stripper = ThinkStripper()
             for try await line in bytes.lines {
                 try Task.checkCancellation()
                 guard line.hasPrefix("data:") else { continue }
@@ -125,7 +154,9 @@ enum LLMStream {
                 if let reason = self.finishReason(from: payload) { finishReason = reason }
                 if let delta = contentDelta(from: payload), !delta.isEmpty {
                     yielded = true
-                    onDelta(delta)
+                    let out = stripper.push(delta)
+                    if out.reset { onReset() }
+                    if !out.text.isEmpty { onDelta(out.text) }
                 }
             }
             try Task.checkCancellation()
@@ -145,14 +176,14 @@ enum LLMStream {
     @discardableResult
     static func stream(
         system: String, user: String, baseURL: URL, maxTokens: Int,
-        onDelta: (String) -> Void
+        onReset: () -> Void = {}, onDelta: (String) -> Void
     ) async throws -> String? {
         try await stream(
             messages: [
                 ["role": "system", "content": system],
                 ["role": "user", "content": user],
             ],
-            baseURL: baseURL, maxTokens: maxTokens, onDelta: onDelta
+            baseURL: baseURL, maxTokens: maxTokens, onReset: onReset, onDelta: onDelta
         )
     }
 
@@ -203,7 +234,7 @@ enum LLMStream {
         else {
             throw LlamaError.message("Could not read the model's response.")
         }
-        return (content, choices.first?["finish_reason"] as? String)
+        return (stripThink(content), choices.first?["finish_reason"] as? String)
     }
 
     /// Pull llama-server's `error.message` out of a non-200 body, or fall
