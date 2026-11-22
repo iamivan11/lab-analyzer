@@ -106,10 +106,16 @@ struct HealthReportView: View {
 
     private var reportScroll: some View {
         ScrollView {
-            Text(rendered(report.markdown))
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(24)
+            VStack(alignment: .leading, spacing: 12) {
+                if report.leftOut > 0 {
+                    Text("\(report.leftOut) \(report.leftOut == 1 ? "document" : "documents") "
+                         + "left out: not enough context window.")
+                        .foregroundStyle(.secondary)
+                }
+                Text(rendered(report.markdown)).textSelection(.enabled)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(24)
         }
     }
 
@@ -147,7 +153,7 @@ struct HealthReportView: View {
         report.generate(
             documents: parsedDocuments,
             profileContext: profileStore.profile.contextString,
-            baseURL: base, maxTokens: settings.maxTokens, gate: gate
+            baseURL: base, contextSize: server.contextSize, maxTokens: settings.maxTokens, gate: gate
         )
     }
 
@@ -156,7 +162,7 @@ struct HealthReportView: View {
         report.update(
             newDocuments: report.newDocuments(among: parsedDocuments),
             profileContext: profileStore.profile.contextString,
-            baseURL: base, maxTokens: settings.maxTokens, gate: gate
+            baseURL: base, contextSize: server.contextSize, maxTokens: settings.maxTokens, gate: gate
         )
     }
 

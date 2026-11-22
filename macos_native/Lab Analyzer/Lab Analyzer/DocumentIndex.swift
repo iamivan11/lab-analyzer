@@ -205,7 +205,7 @@ final class DocumentIndex {
         }
     }
 
-    private static func loadMeta(for documentName: String) -> DocMeta {
+    static func loadMeta(for documentName: String) -> DocMeta {
         guard let data = SecureFile.read(AppPaths.parsedMetaURL(forDocument: documentName)),
               let meta = try? JSONDecoder().decode(DocMeta.self, from: data)
         else { return DocMeta(reportDate: "", reportType: "") }

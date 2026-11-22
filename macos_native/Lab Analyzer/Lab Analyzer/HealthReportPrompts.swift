@@ -107,8 +107,10 @@ enum HealthReportPrompts {
 
         Integrate the new findings, extend the lab tables with any new dated \
         values (keeping each table sorted by date, oldest first), and add new \
-        surgical history / allergies / medications. Preserve everything from \
-        the original report that is still accurate. Add an H3 subsection for \
+        surgical history / allergies / medications. Place every value by its \
+        report date, not by the order the documents were uploaded: a new \
+        document may be older than the existing report. Preserve everything \
+        from the original report that is still accurate. Add an H3 subsection for \
         each new document under the Per-Document Summary section. New \
         documents to cover:
 

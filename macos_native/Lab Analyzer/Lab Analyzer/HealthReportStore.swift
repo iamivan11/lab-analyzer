@@ -26,6 +26,7 @@ final class HealthReportStore {
     /// Report shown before the running generation cleared it; restored when
     /// the run is cancelled or truncated, so the saved report stays intact.
     private var previousMarkdown = ""
+    private var previousLeftOut = 0
 
     var hasReport: Bool { !markdown.isEmpty }
     var isGenerating: Bool {
@@ -35,6 +36,8 @@ final class HealthReportStore {
 
     /// Document names reflected in the current report.
     private(set) var usedDocuments: Set<String> = []
+    /// Documents the last finished run could not fit into the context window.
+    private(set) var leftOut = 0
 
     private var reportsDir: URL {
         AppPaths.dataDir.appendingPathComponent("reports", isDirectory: true)
@@ -86,51 +89,136 @@ final class HealthReportStore {
 
     // MARK: Generate / update
 
+    typealias Doc = (name: String, text: String)
+    /// The user message for `existing` report text and the documents to cover.
+    typealias Prompt = (_ existing: String, _ documents: [Doc]) -> String
+
     func generate(
-        documents: [(name: String, text: String)],
-        profileContext: String, baseURL: URL, maxTokens: Int, gate: LLMGate
+        documents: [Doc], profileContext: String, baseURL: URL, contextSize: Int,
+        maxTokens: Int, gate: LLMGate
     ) {
-        let system = HealthReportPrompts.systemPrompt
-            + (profileContext.isEmpty ? "" : "\n\n" + profileContext)
-        let user = HealthReportPrompts.userPrompt(documents: documents)
-        run(system: system, user: user, baseURL: baseURL, maxTokens: maxTokens,
-            used: Set(documents.map(\.name)), reset: true, gate: gate)
+        run(system: HealthReportPrompts.systemPrompt
+                + (profileContext.isEmpty ? "" : "\n\n" + profileContext),
+            documents: documents, existing: "", previouslyUsed: [],
+            prompt: { HealthReportPrompts.userPrompt(documents: $1) },
+            baseURL: baseURL, contextSize: contextSize, maxTokens: maxTokens, gate: gate)
     }
 
     /// Update the existing report with only the documents added since.
     func update(
-        newDocuments: [(name: String, text: String)],
-        profileContext: String, baseURL: URL, maxTokens: Int, gate: LLMGate
+        newDocuments: [Doc], profileContext: String, baseURL: URL, contextSize: Int,
+        maxTokens: Int, gate: LLMGate
     ) {
         guard !markdown.isEmpty, !newDocuments.isEmpty else { return }
-        let system = HealthReportPrompts.systemPrompt
-            + (profileContext.isEmpty ? "" : "\n\n" + profileContext)
-        let user = HealthReportPrompts.updatePrompt(existing: markdown, newDocuments: newDocuments)
-        let combined = usedDocuments.union(newDocuments.map(\.name))
-        run(system: system, user: user, baseURL: baseURL, maxTokens: maxTokens,
-            used: combined, reset: true, gate: gate)
+        run(system: HealthReportPrompts.systemPrompt
+                + (profileContext.isEmpty ? "" : "\n\n" + profileContext),
+            documents: newDocuments, existing: markdown, previouslyUsed: usedDocuments,
+            prompt: { HealthReportPrompts.updatePrompt(existing: $0, newDocuments: $1) },
+            baseURL: baseURL, contextSize: contextSize, maxTokens: maxTokens, gate: gate)
+    }
+
+    // MARK: Context budget
+
+    /// What one request sends: the documents that fit, and the output budget.
+    struct Plan {
+        let user: String
+        let output: Int
+        let kept: [Doc]
+        let leftOut: Int
+    }
+
+    /// Sort key YYYYMMDD from a stored "DD/MM/YYYY" report date; nil if unparsable.
+    static func dateKey(_ date: String) -> Int? {
+        let p = date.split(separator: "/", omittingEmptySubsequences: false)
+        guard p.count == 3, p[2].count == 4,
+              let d = Int(p[0]), let m = Int(p[1]), let y = Int(p[2]),
+              (1...31).contains(d), (1...12).contains(m)
+        else { return nil }
+        return y * 10_000 + m * 100 + d
+    }
+
+    /// Fit the request into the context window: output (16k floor, at most
+    /// half the window), then system + prompt (incl. `existing`) + margin;
+    /// documents take the rest, newest report date first (undated ones after,
+    /// in file order). A document that does not fit is skipped, so older ones
+    /// still fill the room. The final prompt is counted once and the oldest
+    /// kept document dropped until it fits. nil if not even one document fits.
+    /// `dates` hold "DD/MM/YYYY".
+    static func plan(
+        documents: [Doc], dates: [String: String], existing: String, system: String,
+        contextSize: Int, maxTokens: Int, counter: TokenCounter, prompt: Prompt
+    ) async -> Plan? {
+        let output = min(max(maxTokens, 16384), contextSize / 2)
+        let bare = prompt("", [])
+        let alone = documents.map { prompt("", [$0]) }
+        let full = prompt(existing, [])
+        let tokens = await counter.measure([system, bare, full] + alone)
+        let limit = contextSize - output - tokens(system) - ChatService.safetyTokens
+            - ChatService.templateTokens
+        let room = limit - tokens(full)
+        let keys = documents.map { dates[$0.name].flatMap(dateKey) }
+        let order = documents.indices.sorted { i, j in
+            switch (keys[i], keys[j]) {
+            case let (a?, b?): return a != b ? a > b : i < j
+            case (_?, nil): return true
+            case (nil, _?): return false
+            case (nil, nil): return i < j
+            }
+        }
+        var chosen: [Int] = []  // priority order, newest first
+        var used = 0
+        for i in order {
+            let cost = max(1, tokens(alone[i]) - tokens(bare))
+            if used + cost > room { continue }
+            chosen.append(i)
+            used += cost
+        }
+        while !chosen.isEmpty {
+            let kept = chosen.sorted().map { documents[$0] }
+            let user = prompt(existing, kept)
+            if await counter.measure([user])(user) <= limit {
+                return Plan(user: user, output: output, kept: kept,
+                            leftOut: documents.count - kept.count)
+            }
+            chosen.removeLast()
+        }
+        return nil
     }
 
     private func run(
-        system: String, user: String, baseURL: URL, maxTokens: Int,
-        used: Set<String>, reset: Bool, gate: LLMGate
+        system: String, documents: [Doc], existing: String, previouslyUsed: Set<String>,
+        prompt: @escaping Prompt, baseURL: URL, contextSize: Int, maxTokens: Int, gate: LLMGate
     ) {
         guard task == nil else { return }
+        guard contextSize > 0 else { state = .failed(Messages.modelNotLoaded); return }
         guard gate.acquire("health report") else {
             state = .failed(Messages.modelBusy); return
         }
         previousMarkdown = markdown
-        if reset { markdown = "" }
+        previousLeftOut = leftOut
+        markdown = ""
+        leftOut = 0
         state = .generating(tokens: 0)
-        // The report needs room; floor at 16k like the Python version.
-        let budget = max(maxTokens, 16384)
 
         task = Task {
             defer { task = nil; gate.release() }
             var tokens = 0
             do {
+                let dates = Dictionary(documents.map {
+                    ($0.name, DocumentIndex.loadMeta(for: $0.name).reportDate)
+                }, uniquingKeysWith: { first, _ in first })
+                guard let plan = await Self.plan(
+                    documents: documents, dates: dates, existing: existing, system: system,
+                    contextSize: contextSize, maxTokens: maxTokens,
+                    counter: TokenCounter.for(baseURL), prompt: prompt)
+                else {
+                    restorePrevious()
+                    state = .failed(Messages.healthReportNoRoom)
+                    return
+                }
+                try Task.checkCancellation()
                 let reason = try await LLMStream.stream(
-                    system: system, user: user, baseURL: baseURL, maxTokens: budget
+                    system: system, user: plan.user, baseURL: baseURL, maxTokens: plan.output
                 ) { delta in
                     markdown += delta
                     tokens += 1
@@ -139,26 +227,33 @@ final class HealthReportStore {
                 // Anything but a clean stop (cut off, dropped connection)
                 // would replace a complete report with a fragment.
                 guard reason == "stop" else {
-                    markdown = previousMarkdown
+                    restorePrevious()
                     state = .failed(reason == "length"
                         ? Messages.healthReportTruncated : Messages.healthReportIncomplete)
                     return
                 }
-                usedDocuments = used
+                usedDocuments = previouslyUsed.union(plan.kept.map(\.name))
+                leftOut = plan.leftOut
                 state = .idle
                 save()
             } catch is CancellationError {
-                markdown = previousMarkdown
+                restorePrevious()
                 state = .idle
             } catch is FriendlyError {
                 // Zero-content "length": the model spent its budget on reasoning.
-                markdown = previousMarkdown
+                restorePrevious()
                 state = .failed(Messages.healthReportTruncated)
             } catch {
-                markdown = previousMarkdown
+                restorePrevious()
                 state = .failed(error.localizedDescription)
             }
         }
+    }
+
+    /// Put back the report (and its left-out note) the finished run replaced.
+    private func restorePrevious() {
+        markdown = previousMarkdown
+        leftOut = previousLeftOut
     }
 
     func cancel() {
@@ -169,7 +264,9 @@ final class HealthReportStore {
         cancel()
         markdown = ""
         previousMarkdown = ""  // the cancelled run must not restore it
+        previousLeftOut = 0
         usedDocuments = []
+        leftOut = 0
         state = .idle
         try? FileManager.default.removeItem(at: fileURL)
         try? FileManager.default.removeItem(at: metaURL)

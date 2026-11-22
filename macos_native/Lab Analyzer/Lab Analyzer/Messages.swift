@@ -35,6 +35,8 @@ enum Messages {
     /// Generic fallback when stderr matched no known failure pattern.
     static let modelExitedUnexpectedly = "llama-server exited unexpectedly."
 
+    static let modelNotLoaded = "No model is loaded. Load one in Models first."
+
     /// The single-slot model is already busy with another section's work.
     static let modelBusy =
         "The model is busy with another task. "
@@ -68,6 +70,7 @@ enum Messages {
         "The report was cut off because the model reached its token limit, "
         + "so it was not saved. Use fewer documents or increase Answer Detail "
         + "in Settings, then try again."
+    static let healthReportNoRoom = "The context window is too small for this report."
     static let healthReportIncomplete =
         "The model stopped before finishing the report, so it was not saved. "
         + "Try again."
