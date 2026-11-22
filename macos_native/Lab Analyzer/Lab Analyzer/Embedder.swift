@@ -33,6 +33,11 @@ final class Embedder {
     private var process: Process?
     private var baseURL: URL?
     private var downloadObservation: NSKeyValueObservation?
+    // In-flight work, shared by concurrent callers (one download, one server).
+    private var readyTask: Task<URL, Error>?
+    private var downloadTask: Task<Void, Error>?
+    // Test seam: replaces download + server start.
+    private let startUp: (@MainActor () async throws -> URL)?
 
     private var modelURL: URL {
         AppPaths.modelsDir
@@ -40,7 +45,8 @@ final class Embedder {
             .appendingPathComponent(fileName)
     }
 
-    init() {
+    init(startUp: (@MainActor () async throws -> URL)? = nil) {
+        self.startUp = startUp
         // Kill our embedding server when the app quits (the chat
         // LlamaServer already reaps stray bundled servers at launch).
         NotificationCenter.default.addObserver(
@@ -50,9 +56,7 @@ final class Embedder {
         }
     }
 
-    var isInstalled: Bool {
-        FileManager.default.fileExists(atPath: modelURL.path)
-    }
+    var isInstalled: Bool { GGUFFile.isValid(modelURL) }
 
     // MARK: Public
 
@@ -95,7 +99,10 @@ final class Embedder {
         guard !isInstalled else { return }
         if case .downloading = state { return }
         Task {
-            do { try await download(); state = .idle }
+            do {
+                try await download()
+                if case .downloading = state { state = .idle }
+            }
             catch { state = .failed(error.localizedDescription) }
         }
     }
@@ -114,13 +121,33 @@ final class Embedder {
 
     // MARK: Lifecycle
 
-    private func ensureReady() async throws -> URL {
+    func ensureReady() async throws -> URL {
         if let base = baseURL, let proc = process, proc.isRunning { return base }
-        if !isInstalled { try await download() }
-        return try await startServer()
+        if let task = readyTask { return try await task.value }
+        let task = Task {
+            defer { readyTask = nil }
+            if let startUp { return try await startUp() }
+            if !isInstalled { try await download() }
+            return try await startServer()
+        }
+        readyTask = task
+        return try await task.value
     }
 
     private func download() async throws {
+        if let task = downloadTask { return try await task.value }
+        let task = Task {
+            defer { downloadTask = nil }
+            do { try await fetchModel() } catch {
+                state = .failed(error.localizedDescription)
+                throw error
+            }
+        }
+        downloadTask = task
+        try await task.value
+    }
+
+    private func fetchModel() async throws {
         state = .downloading(0)
         try FileManager.default.createDirectory(
             at: modelURL.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -130,19 +157,8 @@ final class Embedder {
 
         let dest = modelURL
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
-            let task = URLSession.shared.downloadTask(with: url) { tmp, _, error in
-                if let error {
-                    cont.resume(throwing: error); return
-                }
-                guard let tmp else {
-                    cont.resume(throwing: LlamaError.message("Embedding model download failed."))
-                    return
-                }
-                try? FileManager.default.removeItem(at: dest)
-                do {
-                    try FileManager.default.moveItem(at: tmp, to: dest)
-                    cont.resume()
-                } catch { cont.resume(throwing: error) }
+            let task = GGUFFile.download(from: url, to: dest) { error in
+                if let error { cont.resume(throwing: error) } else { cont.resume() }
             }
             downloadObservation = task.progress.observe(\.fractionCompleted) { [weak self] p, _ in
                 let f = p.fractionCompleted

@@ -31,18 +31,19 @@ final class ModelStore {
         refresh()
     }
 
-    /// Rescan the models directory for installed primary GGUFs.
+    /// Primary GGUF locations: current nested layout, then legacy flat file.
+    private func primaryURLs(_ model: ApprovedModel) -> [URL] {
+        [AppPaths.modelFileURL(for: model),
+         AppPaths.modelsDir.appendingPathComponent(model.modelFile)]
+    }
+
+    /// Rescan the models directory for installed primary GGUFs. A file only
+    /// counts when it passes the GGUF magic + size check, so a saved error
+    /// page is not "installed".
     func refresh() {
-        var found: Set<String> = []
-        for model in ModelCatalog.all {
-            let nested = AppPaths.modelFileURL(for: model)
-            let legacy = AppPaths.modelsDir.appendingPathComponent(model.modelFile)
-            if FileManager.default.fileExists(atPath: nested.path)
-                || FileManager.default.fileExists(atPath: legacy.path) {
-                found.insert(model.id)
-            }
-        }
-        installedIDs = found
+        installedIDs = Set(ModelCatalog.all
+            .filter { model in primaryURLs(model).contains(where: GGUFFile.isValid) }
+            .map(\.id))
     }
 
     func isInstalled(_ model: ApprovedModel) -> Bool {
@@ -57,9 +58,13 @@ final class ModelStore {
         defaultID == model.id
     }
 
-    /// The default model can't be deleted — it's the guaranteed fallback.
+    /// The valid default model can't be deleted — it's the guaranteed
+    /// fallback. A corrupt default can be, so it can be fetched again.
     func canDelete(_ model: ApprovedModel) -> Bool {
-        isInstalled(model) && !isDefault(model)
+        let onDisk = primaryURLs(model).contains {
+            FileManager.default.fileExists(atPath: $0.path)
+        }
+        return onDisk && !(isDefault(model) && isInstalled(model))
     }
 
     func setDefault(_ model: ApprovedModel) {

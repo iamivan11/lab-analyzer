@@ -36,8 +36,7 @@ final class ModelDownloader {
             files.append((mmproj, local))
         }
         return files.filter { _, local in
-            let url = AppPaths.modelFileURL(for: model, localName: local)
-            return !FileManager.default.fileExists(atPath: url.path)
+            !GGUFFile.isValid(AppPaths.modelFileURL(for: model, localName: local))
         }
     }
 
@@ -63,12 +62,8 @@ final class ModelDownloader {
                 continue
             }
             let dest = AppPaths.modelFileURL(for: model, localName: file.local)
-            let task = URLSession.shared.downloadTask(with: url) {
-                [weak self] tempURL, _, error in
-                self?.handleCompletion(
-                    modelID: model.id, dest: dest,
-                    tempURL: tempURL, error: error, store: store
-                )
+            let task = GGUFFile.download(from: url, to: dest) { [weak self] error in
+                self?.handleCompletion(modelID: model.id, error: error, store: store)
             }
             let obs = task.progress.observe(\.fractionCompleted) {
                 [weak self] progress, _ in
@@ -105,26 +100,12 @@ final class ModelDownloader {
     }
 
     private nonisolated func handleCompletion(
-        modelID: String, dest: URL, tempURL: URL?, error: Error?, store: ModelStore
+        modelID: String, error: Error?, store: ModelStore
     ) {
-        // Move the temp file synchronously here — it's deleted as soon as
-        // this closure returns.
-        var moveError: String?
-        if let error {
-            moveError = error.localizedDescription
-        } else if let tempURL {
-            try? FileManager.default.removeItem(at: dest)
-            do {
-                try FileManager.default.moveItem(at: tempURL, to: dest)
-            } catch {
-                moveError = error.localizedDescription
-            }
-        } else {
-            moveError = "Download produced no file"
-        }
-
         Task { @MainActor in
-            self.completeOneFile(modelID: modelID, error: moveError, store: store)
+            self.completeOneFile(
+                modelID: modelID, error: error?.localizedDescription, store: store
+            )
         }
     }
 
@@ -158,5 +139,73 @@ final class ModelDownloader {
 
     private nonisolated func huggingFaceURL(repo: String, filename: String) -> URL? {
         URL(string: "https://huggingface.co/\(repo)/resolve/main/\(filename)?download=true")
+    }
+}
+
+/// Shared GGUF download + validity check (chat models, projectors, embedder).
+nonisolated enum GGUFFile {
+    /// Real models are hundreds of MB; a HuggingFace error page is a few KB.
+    static let minBytes = 1_000_000
+
+    private static func size(of url: URL) -> Int {
+        // Not resourceValues: URL caches them per instance, so sizes go stale.
+        ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? Int) ?? 0
+    }
+
+    private static func hasMagic(_ url: URL) -> Bool {
+        guard let h = try? FileHandle(forReadingFrom: url) else { return false }
+        defer { try? h.close() }
+        return (try? h.read(upToCount: 4)) == Data("GGUF".utf8)
+    }
+
+    /// Installed-check: GGUF magic and a non-trivial size.
+    static func isValid(_ url: URL) -> Bool {
+        size(of: url) >= minBytes && hasMagic(url)
+    }
+
+    /// Returns an unstarted task; the caller adds progress and calls resume().
+    /// `completion` gets nil only after the file passed HTTP 200, size and
+    /// magic checks and was moved to `dest`.
+    static func download(
+        from url: URL, to dest: URL, session: URLSession = .shared,
+        completion: @escaping @Sendable (Error?) -> Void
+    ) -> URLSessionDownloadTask {
+        session.downloadTask(with: url) { tmp, response, error in
+            completion(finish(tmp: tmp, response: response, error: error, dest: dest))
+        }
+    }
+
+    // Runs inside the completion handler: URLSession deletes `tmp` on return.
+    private static func finish(
+        tmp: URL?, response: URLResponse?, error: Error?, dest: URL
+    ) -> Error? {
+        let fm = FileManager.default
+        let part = dest.appendingPathExtension("part")
+        defer {
+            if let tmp { try? fm.removeItem(at: tmp) }
+            try? fm.removeItem(at: part)
+        }
+        if let error { return error }
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            return LlamaError.message("Download failed: HTTP \(code).")
+        }
+        guard let tmp else { return LlamaError.message("Download produced no file.") }
+        let got = size(of: tmp)
+        let want = http.expectedContentLength  // -1 when the server sends none
+        if want >= 0, Int64(got) != want {
+            return LlamaError.message("Download incomplete: \(got) of \(want) bytes.")
+        }
+        guard hasMagic(tmp) else {
+            return LlamaError.message("Downloaded file is not a GGUF model.")
+        }
+        do {
+            // Rename within the target folder so `dest` never holds a partial copy.
+            try? fm.removeItem(at: part)
+            try fm.moveItem(at: tmp, to: part)
+            try? fm.removeItem(at: dest)
+            try fm.moveItem(at: part, to: dest)
+        } catch { return error }
+        return nil
     }
 }
