@@ -35,6 +35,8 @@ final class LlamaServer {
     /// Exit of the process stop() just terminated. start() awaits it so two
     /// large models are never resident at once (swap / jetsam).
     private var exiting: Task<Void, Never>?
+    /// Bumped by every start(); a start that finds it changed was superseded.
+    private var startGeneration = 0
 
     private let host = "127.0.0.1"
 
@@ -68,10 +70,14 @@ final class LlamaServer {
     /// Throws if the binary is missing, the process won't spawn, or the
     /// server doesn't become healthy within the timeout.
     func start(model: ApprovedModel, contextSize requested: Int = 0) async throws {
+        startGeneration += 1
+        let generation = startGeneration
         stop()
         status = .starting
         await exiting?.value
         exiting = nil
+        // A newer start() began while we waited: let it spawn, not us.
+        guard generation == startGeneration else { throw CancellationError() }
 
         guard let binary = AppPaths.llamaServerURL else {
             let msg = "Bundled llama-server is missing."
@@ -283,7 +289,7 @@ final class LlamaServer {
     // MARK: Free port
 
     /// Bind a socket to port 0, read the kernel-assigned port, release it.
-    private nonisolated static func findFreePort() throws -> Int {
+    nonisolated static func findFreePort() throws -> Int {
         let fd = socket(AF_INET, SOCK_STREAM, 0)
         guard fd >= 0 else { throw LlamaError.message("Could not open socket.") }
         defer { close(fd) }

@@ -97,6 +97,7 @@ final class ChatStore {
 
     func delete(_ id: UUID) {
         try? FileManager.default.removeItem(at: path(id))
+        ChatService.summaries[id] = nil
         reloadSummaries()
         if id == currentID {
             currentID = UUID()
@@ -112,6 +113,7 @@ final class ChatStore {
             try? FileManager.default.removeItem(at: path(summary.id))
         }
         summaries = []
+        ChatService.summaries.removeAll()
         currentID = UUID()
         messages = []
         currentTitle = "New Chat"

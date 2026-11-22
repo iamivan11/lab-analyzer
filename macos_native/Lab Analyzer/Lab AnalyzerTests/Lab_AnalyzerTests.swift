@@ -9,6 +9,8 @@ import Foundation
 import Testing
 @testable import Lab_Analyzer
 
+// Serialized: the ChatService summary cache is shared, process-wide state.
+@Suite(.serialized)
 struct Lab_AnalyzerTests {
 
     // Guards the real medical-data folder: under tests the data dir must be a
@@ -94,11 +96,11 @@ struct Lab_AnalyzerTests {
     }
 
     @MainActor
-    @Test func foldPlanFoldsOnlyWhatFellOutSinceTheCachedSummary() {
-        #expect(ChatService.foldPlan(start: 4, covered: 0) == (0..<4, 4))
-        #expect(ChatService.foldPlan(start: 4, covered: 2) == (2..<4, 4))
-        #expect(ChatService.foldPlan(start: 4, covered: 4) == (4..<4, 4))  // cache hit
-        #expect(ChatService.foldPlan(start: 2, covered: 4) == (2..<2, 4))  // window shrinks
+    @Test func foldRangeCoversOnlyWhatFellOutSinceTheCachedSummary() {
+        #expect(ChatService.foldRange(start: 4, covered: 0) == 0..<4)
+        #expect(ChatService.foldRange(start: 4, covered: 2) == 2..<4)
+        #expect(ChatService.foldRange(start: 4, covered: 4).isEmpty)  // cache hit
+        #expect(ChatService.foldRange(start: 2, covered: 4) == 0..<2)  // window grew: cache ignored
     }
 
     @MainActor
@@ -121,45 +123,61 @@ struct Lab_AnalyzerTests {
         #expect(ChatService.chunks(of: [], maxTokens: 20).isEmpty)
     }
 
-    // Dead port: any summarizer call would fail and show up as the "omitted" note.
-    private let dead = URL(string: "http://127.0.0.1:9")!
+    // A port nothing listens on: any summarizer call fails and shows up as the "omitted" note.
+    private func deadURL() throws -> URL {
+        URL(string: "http://127.0.0.1:\(try LlamaServer.findFreePort())")!
+    }
     // 3000 chars ⇒ 1004 tokens per turn. Budget 3022 keeps 3 turns, but 1024 of
     // it is reserved for the summary, leaving only the last one verbatim.
-    @MainActor private func prepare(_ h: [ChatMessage], chatID: UUID) async -> [[String: String]] {
+    @MainActor private func prepare(_ h: [ChatMessage], chatID: UUID) async throws -> [[String: String]] {
         let system = ChatService.systemPrompt + "\n\nANSWER DETAIL:\n" + AnswerDetail.short.instruction
-        return await ChatService.prepareMessages(
+        return try await ChatService.prepareMessages(
             history: h, profileContext: "", answerDetail: .short,
             contextSize: 3022 + ChatService.estTokens(system) + 100 + 512, maxTokens: 100,
-            baseURL: dead, chatID: chatID)
+            baseURL: deadURL(), chatID: chatID)
     }
 
     @MainActor
-    @Test func cachedSummaryIsReusedWithoutAModelCall() async {
+    @Test func cachedSummaryIsReusedWithoutAModelCall() async throws {
         let h = turns(5, chars: 3000)
         let id = UUID()
         ChatService.summaries[id] = .init(covered: 4, lastID: h[3].id, text: "CACHED")
-        let msgs = await prepare(h, chatID: id)
+        let msgs = try await prepare(h, chatID: id)
         #expect(msgs.count == 3)  // system, summary, current turn
         #expect(msgs[1]["content"] == "Summary of older conversation:\nCACHED")
         #expect(msgs[2]["content"] == h[4].content)
     }
 
     @MainActor
-    @Test func staleSummaryIsNotReused() async {
+    @Test func staleSummaryIsNotReused() async throws {
         let h = turns(5, chars: 3000)
         let id = UUID()
         ChatService.summaries[id] = .init(covered: 4, lastID: UUID(), text: "STALE")
-        let msgs = await prepare(h, chatID: id)
+        let msgs = try await prepare(h, chatID: id)
         #expect(msgs[1]["content"]?.hasPrefix("Note: earlier parts") == true)  // refold failed
         #expect(ChatService.summaries[id]?.text == "STALE")  // failed refold keeps the old entry
         #expect(msgs.count == 3)
     }
 
     @MainActor
-    @Test func shortChatIsSentWholeWithoutSummary() async {
+    @Test func shortChatIsSentWholeWithoutSummary() async throws {
         let h = turns(3, chars: 30)
-        let msgs = await prepare(h, chatID: UUID())
+        let msgs = try await prepare(h, chatID: UUID())
         #expect(msgs.count == 4)  // system + 3 turns
         #expect(msgs.dropFirst().map { $0["role"] } == ["user", "assistant", "user"])
+    }
+
+    @MainActor
+    @Test func deletingChatsEvictsTheirSummaries() {
+        let a = UUID(), b = UUID()
+        let entry = ChatService.Summary(covered: 1, lastID: UUID(), text: "s")
+        ChatService.summaries[a] = entry
+        ChatService.summaries[b] = entry
+        let chats = ChatStore()  // data dir is a temp folder under tests
+        chats.delete(a)
+        #expect(ChatService.summaries[a] == nil)
+        #expect(ChatService.summaries[b] != nil)
+        chats.deleteAll()
+        #expect(ChatService.summaries.isEmpty)
     }
 }

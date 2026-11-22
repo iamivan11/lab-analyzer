@@ -98,10 +98,11 @@ struct ChatService {
     }
 
     /// Messages `[0, start)` fall out of the window. A cached summary covering
-    /// `covered` of them needs only `[covered, start)` folded in; if it already
-    /// covers `start`, nothing is folded and the window shrinks to `covered`.
-    static func foldPlan(start: Int, covered: Int) -> (fold: Range<Int>, verbatimFrom: Int) {
-        (min(covered, start)..<start, max(covered, start))
+    /// `covered` of them needs only `[covered, start)` folded in (empty when it
+    /// covers exactly `start`). One covering more than `start` is ignored: the
+    /// window grew (bigger context), so those messages go back to verbatim.
+    static func foldRange(start: Int, covered: Int) -> Range<Int> {
+        (covered <= start ? covered : 0)..<start
     }
 
     /// Oldest-first chunks of at most `maxTokens` each; one over-long line is cut.
@@ -126,9 +127,9 @@ struct ChatService {
         _ summary: String, messages: ArraySlice<ChatMessage>, contextSize: Int, baseURL: URL
     ) async -> String? {
         var summary = summary
-        // Per call: prompt + running summary + chunk + output must fit n_ctx.
-        let room = max(256, contextSize - 2 * summaryMaxTokens - safetyTokens
-                       - estTokens(summarizerPrompt) - 64)
+        // Half the window: estTokens (chars/3) undercounts digits and non-Latin
+        // text, so the margin covers a chunk that is really up to ~2x bigger.
+        let room = max(256, contextSize / 2)
         let lines = messages.map { "\($0.role == .user ? "USER" : "ASSISTANT"): \($0.content)" }
         for chunk in chunks(of: lines, maxTokens: room) {
             let prior = summary.isEmpty ? "" : "Summary of earlier turns:\n\(summary)\n\nLater turns:\n"
@@ -165,21 +166,18 @@ struct ChatService {
         if start > 0 { start = windowStart(history, budget: budget - summaryMaxTokens) }
 
         var apiMessages: [[String: String]] = [["role": "system", "content": system]]
-        var verbatimFrom = start
         if start > 0 {
             let cached = summaries[chatID]
-            let plan = foldPlan(start: start, covered: cached?.validCovered(in: history) ?? 0)
-            let base = plan.fold.lowerBound > 0 ? cached?.text ?? "" : ""
+            let fold = foldRange(start: start, covered: cached?.validCovered(in: history) ?? 0)
+            let base = fold.lowerBound > 0 ? cached?.text ?? "" : ""
             if let summary = await foldSummary(
-                base, messages: history[plan.fold], contextSize: contextSize, baseURL: baseURL) {
+                base, messages: history[fold], contextSize: contextSize, baseURL: baseURL) {
                 summaries[chatID] = Summary(
-                    covered: plan.verbatimFrom, lastID: history[plan.verbatimFrom - 1].id,
-                    text: summary)
+                    covered: start, lastID: history[start - 1].id, text: summary)
                 apiMessages.append([
                     "role": "system",
                     "content": "Summary of older conversation:\n" + summary,
                 ])
-                verbatimFrom = plan.verbatimFrom
             } else {
                 // Summarization failed — don't silently drop the older turns;
                 // tell the model some context is missing (no silent behavior).
@@ -190,7 +188,7 @@ struct ChatService {
                 ])
             }
         }
-        for message in history[verbatimFrom...] {
+        for message in history[start...] {
             apiMessages.append(["role": message.role.rawValue, "content": message.content])
         }
         return apiMessages
