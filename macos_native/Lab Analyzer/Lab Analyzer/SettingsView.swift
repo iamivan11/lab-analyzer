@@ -25,8 +25,11 @@ struct SettingsView: View {
     @Environment(BiomarkerStore.self) private var biomarkers
     @Environment(HealthReportStore.self) private var report
     @Environment(ChatStore.self) private var chats
+    @Environment(LlamaServer.self) private var server
+    @Environment(LLMGate.self) private var gate
 
     @State private var confirmClear = false
+    @State private var confirmDisable = false
     @State private var clearedMessage = false
     @State private var reindexing = false
 
@@ -51,48 +54,29 @@ struct SettingsView: View {
                         Text(SettingsStore.contextLabel($0)).tag($0)
                     }
                 }
-            } header: {
-                Text("Models")
-            } footer: {
-                Text("Controls how much text the model can read at once. "
-                     + "Higher values use more memory and apply after model reload.")
             }
 
             Section {
                 Picker("Default Model", selection: $modelStore.defaultID) {
                     ForEach(defaultChoices) { Text($0.displayName).tag($0.id) }
                 }
-            } footer: {
-                Text("Used for document parsing, health report, trends, and "
-                     + "other system functionality.")
             }
 
-            // ── Chat with Documents ───────────────────────────────────
+            // ── Chat ──────────────────────────────────────────────────
             Section {
                 Picker("Answer Detail", selection: $settings.answerDetail) {
                     ForEach(AnswerDetail.allCases) { Text($0.label).tag($0) }
                 }
-            } header: {
-                Text("Chat with Documents")
-            } footer: {
-                Text("Controls only chat response length and detail. Does not "
-                     + "affect reports, trends, parsing, or indexing.")
             }
 
-            // ── Medical Documents ─────────────────────────────────────
+            // ── Documents ─────────────────────────────────────────────
             Section {
-                LabeledContent("Index") {
-                    if reindexing || index.state != .idle {
-                        ProgressView().controlSize(.small)
-                    } else {
-                        Button("Reindex") { reindex() }
-                            .disabled(documentStore.parsedDocuments.isEmpty)
-                    }
+                if reindexing || index.state != .idle {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Button("Reindex") { reindex() }
+                        .disabled(documentStore.parsedDocuments.isEmpty)
                 }
-            } header: {
-                Text("Medical Documents")
-            } footer: {
-                Text("Rebuild document search from your parsed documents.")
             }
 
             // ── Security ──────────────────────────────────────────────
@@ -104,20 +88,16 @@ struct SettingsView: View {
                     confirmClear = true
                 }
                 .tint(.red)
-            } header: {
-                Text("Clear User Data")
             } footer: {
-                Text(clearedMessage
-                     ? "User data cleared. Downloaded models were kept."
-                     : "Deletes uploaded documents and your profile. "
-                       + "Downloaded models are kept.")
+                if clearedMessage { Text("User data cleared.") }
             }
         }
         .formStyle(.grouped)
         .frame(maxWidth: 620)
         .frame(maxWidth: .infinity)
+        .onChange(of: settings.contextSize) { applyContextSize() }
         .confirmationDialog(
-            "Clear all user data? Documents and profile will be deleted. This cannot be undone.",
+            "Clear all user data? Models are kept.",
             isPresented: $confirmClear, titleVisibility: .visible
         ) {
             Button("Clear Everything", role: .destructive) {
@@ -133,6 +113,13 @@ struct SettingsView: View {
             }
             Button("Cancel", role: .cancel) {}
         }
+    }
+
+    /// A running model keeps its old context size until restarted: reload it now,
+    /// or leave the new size for the next load while the LLM is busy.
+    private func applyContextSize() {
+        guard !gate.isBusy, let model = modelStore.loadedID.flatMap(ModelCatalog.model(id:)) else { return }
+        Task { await modelStore.load(model, on: server, contextSize: settings.contextSize) }
     }
 
     private func reindex() {
@@ -153,8 +140,14 @@ struct SettingsView: View {
                 SecureField("New password", text: $newPassword)
                 Button("Change Password") { changePassword() }
                     .disabled(currentPassword.isEmpty || newPassword.isEmpty)
-                Button("Disable Protection", role: .destructive) { disableProtection() }
+                Button("Disable Protection", role: .destructive) { confirmDisable = true }
                     .disabled(currentPassword.isEmpty)
+                    .confirmationDialog(
+                        "Disable protection?", isPresented: $confirmDisable, titleVisibility: .visible
+                    ) {
+                        Button("Disable Protection", role: .destructive) { disableProtection() }
+                        Button("Cancel", role: .cancel) {}
+                    }
             } else {
                 SecureField("New password", text: $newPassword)
                 SecureField("Confirm password", text: $confirmPassword)
@@ -164,11 +157,6 @@ struct SettingsView: View {
             if !securityMessage.isEmpty {
                 Text(securityMessage).font(.caption).foregroundStyle(.secondary)
             }
-        } header: {
-            Text("Security")
-        } footer: {
-            Text("Encrypts your documents, profile, chats, and reports with a "
-                 + "password. You'll be asked for it each time the app starts.")
         }
     }
 
@@ -223,4 +211,6 @@ struct SettingsView: View {
         .environment(BiomarkerStore())
         .environment(HealthReportStore())
         .environment(ChatStore())
+        .environment(LlamaServer())
+        .environment(LLMGate())
 }

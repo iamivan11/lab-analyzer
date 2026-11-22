@@ -2,7 +2,7 @@
 //  ModelsView.swift
 //  Lab Analyzer
 //
-//  Models section: two tabs — "My Models" (installed: Load/Unload/Delete)
+//  Models section: two tabs — "Installed" (Load/Unload/Delete)
 //  and "Download" (catalog: install with progress). Uses the same native
 //  grouped Form pattern as the Profile section for a consistent look.
 //
@@ -18,7 +18,7 @@ struct ModelsView: View {
     @State private var tab: Tab = .myModels
 
     enum Tab: String, CaseIterable, Identifiable {
-        case myModels = "My Models"
+        case myModels = "Installed"
         case download = "Download"
         var id: String { rawValue }
     }
@@ -30,7 +30,8 @@ struct ModelsView: View {
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            .frame(maxWidth: 320)
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 20)
             .padding(.top, 18)
 
             Form {
@@ -54,28 +55,17 @@ struct ModelsView: View {
     @ViewBuilder
     private var myModels: some View {
         Section {
-            if installed.isEmpty {
-                Text("No local models yet — switch to Download.")
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .center)
-                    .padding(.vertical, 8)
-            } else {
-                ForEach(installed) { model in
-                    row(title: model.displayName, subtitle: loadSubtitle(for: model)) {
-                        loadControl(for: model)
-                        deleteButton(for: model)
-                    }
+            ForEach(installed) { model in
+                row(title: model.displayName, subtitle: loadSubtitle(for: model)) {
+                    loadControl(for: model)
+                    deleteButton(for: model)
                 }
             }
         }
     }
 
     private func loadSubtitle(for model: ApprovedModel) -> String? {
-        if store.loadingID == model.id { return "Loading…" }
-        if store.isLoaded(model) {
-            if case .failed(let msg) = server.status { return msg }
-            return "Loaded"
-        }
+        if store.isLoaded(model), case .failed(let msg) = server.status { return msg }
         return nil
     }
 
@@ -107,9 +97,8 @@ struct ModelsView: View {
         // the server out from under in-flight work — block while the LLM is
         // busy, like the Python is_llm_busy gate.
         .disabled(!store.canDelete(model) || store.isLoading || gate.isBusy)
-        .help(store.isDefault(model)
-              ? "Default model — cannot be deleted"
-              : "Delete")
+        .help("Delete")
+        .accessibilityLabel("Delete")
     }
 
     private func delete(_ model: ApprovedModel) {
@@ -147,8 +136,7 @@ struct ModelsView: View {
         if let error = downloader.errorByID[model.id] {
             return error
         }
-        let files = model.isMultimodal ? "2 files" : "1 file"
-        return byteString(model.downloadSizeBytes) + "  •  " + files
+        return byteString(model.downloadSizeBytes)
     }
 
     @ViewBuilder
@@ -159,7 +147,8 @@ struct ModelsView: View {
             }
             .buttonStyle(.borderless)
             .disabled(true)
-            .help("Already installed")
+            .help("Installed")
+            .accessibilityLabel("Installed")
         } else if let progress = downloader.progressByID[model.id] {
             ProgressView(value: progress)
                 .progressViewStyle(.linear)
@@ -173,6 +162,8 @@ struct ModelsView: View {
                 Image(systemName: "xmark.circle").imageScale(.large)
             }
             .buttonStyle(.borderless)
+            .help("Cancel")
+            .accessibilityLabel("Cancel")
         } else {
             Button {
                 downloader.start(model, store: store)
@@ -180,6 +171,8 @@ struct ModelsView: View {
                 Image(systemName: "arrow.down.circle").imageScale(.large)
             }
             .buttonStyle(.borderless)
+            .help("Download")
+            .accessibilityLabel("Download")
         }
     }
 

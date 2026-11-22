@@ -28,9 +28,9 @@ struct ProfileView: View {
     @ViewBuilder
     private var basics: some View {
         @Bindable var store = store
-        Section("Basics") {
-            TextField("Name", text: $store.profile.name, prompt: Text("e.g. John"))
-            TextField("Age", text: digits($store.profile.age, max: 120), prompt: Text("e.g. 30"))
+        Section {
+            TextField("Name", text: $store.profile.name)
+            TextField("Age", text: digits($store.profile.age, max: 120))
             segmented("Gender", selection: $store.profile.gender, options: ["Male", "Female"])
         }
     }
@@ -38,7 +38,7 @@ struct ProfileView: View {
     @ViewBuilder
     private var body_: some View {
         @Bindable var store = store
-        Section("Body measurements") {
+        Section {
             measurement("Weight", text: $store.profile.weight, unit: "kg", max: 500)
             measurement("Height", text: $store.profile.height, unit: "cm", max: 300)
         }
@@ -47,7 +47,7 @@ struct ProfileView: View {
     @ViewBuilder
     private var lifestyle: some View {
         @Bindable var store = store
-        Section("Lifestyle") {
+        Section {
             segmented("Smoking", selection: $store.profile.smoking, options: ["Yes", "No"])
             segmented("Alcohol", selection: $store.profile.alcohol, options: ["Yes", "No"])
         }
@@ -56,15 +56,11 @@ struct ProfileView: View {
     @ViewBuilder
     private var history: some View {
         @Bindable var store = store
-        Section("Medical history") {
-            notes("Surgeries", text: $store.profile.surgeries,
-                  prompt: "Past surgeries and dates, if any")
-            notes("Allergies", text: $store.profile.allergies,
-                  prompt: "Drug, food, or environmental allergies")
-            notes("Medicine", text: $store.profile.medicine,
-                  prompt: "Current medications")
-            notes("Other", text: $store.profile.other,
-                  prompt: "Anything else worth noting")
+        Section {
+            notes("Surgeries", text: $store.profile.surgeries)
+            notes("Allergies", text: $store.profile.allergies)
+            notes("Medicine", text: $store.profile.medicine)
+            notes("Other", text: $store.profile.other)
         }
     }
 
@@ -89,8 +85,8 @@ struct ProfileView: View {
         .pickerStyle(.segmented)
     }
 
-    private func notes(_ label: String, text: Binding<String>, prompt: String) -> some View {
-        TextField(label, text: text, prompt: Text(prompt), axis: .vertical)
+    private func notes(_ label: String, text: Binding<String>) -> some View {
+        TextField(label, text: text, axis: .vertical)
             .lineLimit(2...6)
     }
 

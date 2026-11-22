@@ -53,11 +53,6 @@ struct OnboardingView: View {
         VStack(spacing: 16) {
             Image(systemName: "cross.case").font(.system(size: 52)).foregroundStyle(.tint)
             Text("Welcome to Lab Analyzer").font(.largeTitle.weight(.semibold))
-            Text("Analyze your medical lab reports privately, on your Mac. "
-                 + "Everything runs locally — your documents never leave this device.")
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 440)
             Text("This app is not a medical device and does not provide diagnosis "
                  + "or treatment. Always consult a qualified clinician about your "
                  + "results. By continuing, you confirm you understand these "
@@ -76,8 +71,6 @@ struct OnboardingView: View {
 
     private var profile: some View {
         VStack(spacing: 12) {
-            header("To get started, please fill in your profile data",
-                   "Name, Age, and Gender are required. You can change anything later.")
             ProfileView()
             if !validation.isEmpty {
                 Text(validation).font(.callout).foregroundStyle(.red)
@@ -88,15 +81,12 @@ struct OnboardingView: View {
 
     private var documentsStep: some View {
         VStack(spacing: 16) {
-            header("Add your documents",
-                   "Upload lab reports (PDF or images) now, or skip and add them "
-                   + "later in Medical Documents.")
             Button("Upload") { importing = true }
                 .buttonStyle(.borderedProminent)
-            Text(documents.files.isEmpty
-                 ? "No documents added yet."
-                 : "\(documents.files.count) document(s) added.")
-                .foregroundStyle(.secondary)
+            if !documents.files.isEmpty {
+                Text("\(documents.files.count) document(s) added.")
+                    .foregroundStyle(.secondary)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .fileImporter(
@@ -112,11 +102,6 @@ struct OnboardingView: View {
     private var model: some View {
         let system = ModelCatalog.model(id: ModelCatalog.systemModelID)
         VStack(spacing: 20) {
-            header("Download the models",
-                   "Lab Analyzer needs a local model to read documents and answer "
-                   + "questions, plus a small embedding model for document search. "
-                   + "Both run entirely on your Mac.")
-
             VStack(spacing: 14) {
                 if let system {
                     modelRow(
@@ -126,7 +111,7 @@ struct OnboardingView: View {
                     )
                 }
                 modelRow(
-                    title: "Embedding model (jina)",
+                    title: "Embedding model",
                     installed: embedder.isInstalled,
                     progress: embedder.downloadProgress
                 )
@@ -154,8 +139,6 @@ struct OnboardingView: View {
                 ProgressView(value: progress).frame(width: 120)
                 Text("\(Int(progress * 100))%")
                     .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-            } else {
-                Text("Pending").font(.caption).foregroundStyle(.secondary)
             }
         }
     }
@@ -180,12 +163,7 @@ struct OnboardingView: View {
     }
 
     private var done: some View {
-        centered(
-            icon: "checkmark.seal",
-            title: "You're all set",
-            subtitle: "Upload documents in Medical Documents, then explore Chat, "
-                + "Health Report, and Trends."
-        )
+        centered(icon: "checkmark.seal", title: "You're all set")
     }
 
     // MARK: Footer
@@ -234,26 +212,12 @@ struct OnboardingView: View {
 
     // MARK: Helpers
 
-    private func centered(icon: String, title: String, subtitle: String) -> some View {
+    private func centered(icon: String, title: String) -> some View {
         VStack(spacing: 14) {
             Image(systemName: icon).font(.system(size: 56)).foregroundStyle(.tint)
             Text(title).font(.largeTitle.weight(.semibold))
-            Text(subtitle)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 420)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    private func header(_ title: String, _ subtitle: String) -> some View {
-        VStack(spacing: 6) {
-            Text(title).font(.title2.weight(.semibold))
-            Text(subtitle)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 460)
-        }
     }
 
     private func byteString(_ bytes: Int64) -> String {
