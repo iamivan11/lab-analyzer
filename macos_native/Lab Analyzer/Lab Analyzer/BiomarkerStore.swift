@@ -29,6 +29,8 @@ final class BiomarkerStore {
     }
 
     private(set) var state: State = .idle
+    /// Non-fatal problem from the last run; the charts stay visible.
+    private(set) var warning: String?
     /// Entries keyed by a hash of the parsed document text (not its name).
     private(set) var byDocHash: [String: DocEntry] = [:]
     /// Biomarker names the user hid from the dashboard (persisted).
@@ -73,74 +75,61 @@ final class BiomarkerStore {
         } else {
             byDocHash = [:]
         }
+        warning = nil
     }
 
     // MARK: Extraction
 
     /// Re-extract all given parsed documents from scratch.
-    func generate(documents: [(name: String, text: String)], baseURL: URL, maxTokens: Int, gate: LLMGate) {
-        guard task == nil, !documents.isEmpty else { return }
-        guard gate.acquire("trends extraction") else { state = .failed(Messages.modelBusy); return }
-        state = .extracting(done: 0, total: documents.count)
-        task = Task {
-            defer { task = nil; gate.release() }
-            var result: [String: DocEntry] = [:]
-            var failed = 0
-            do {
-                for (index, doc) in documents.enumerated() {
-                    try Task.checkCancellation()
-                    if let entry = try await extractEntry(doc, baseURL: baseURL) {
-                        result[Self.docHash(doc.text)] = entry
-                    } else {
-                        failed += 1
-                    }
-                    state = .extracting(done: index + 1, total: documents.count)
-                }
-                // If every document failed, keep the previous cache.
-                if !result.isEmpty {
-                    byDocHash = result
-                    await canonicalize(baseURL: baseURL, maxTokens: maxTokens)
-                    save()
-                }
-                state = Self.finalState(failed: failed, total: documents.count)
-            } catch is CancellationError {
-                state = .idle
-            } catch {
-                state = .failed(error.localizedDescription)
-            }
-        }
+    func generate(documents: [(name: String, text: String)], baseURL: URL, gate: LLMGate) {
+        guard !documents.isEmpty else { return }
+        run(documents, keeping: [:], baseURL: baseURL, gate: gate)
     }
 
     /// Extract only documents new since the last run, prune entries for
     /// documents that no longer exist, and merge into the cache.
-    func refresh(documents: [(name: String, text: String)], baseURL: URL, maxTokens: Int, gate: LLMGate) {
-        guard task == nil else { return }
+    func refresh(documents: [(name: String, text: String)], baseURL: URL, gate: LLMGate) {
         let currentHashes = Set(documents.map { Self.docHash($0.text) })
         let newDocs = documents.filter { byDocHash[Self.docHash($0.text)] == nil }
         let removed = byDocHash.keys.filter { !currentHashes.contains($0) }
         guard !newDocs.isEmpty || !removed.isEmpty else { return }
-        guard gate.acquire("trends extraction") else { state = .failed(Messages.modelBusy); return }
+        run(newDocs, keeping: byDocHash.filter { currentHashes.contains($0.key) },
+            baseURL: baseURL, gate: gate)
+    }
 
-        state = .extracting(done: 0, total: newDocs.count)
+    /// Extract `docs` on top of `keeping`, canonicalize names, then commit and
+    /// save. Works on a copy: a cancelled run changes and saves nothing.
+    private func run(
+        _ docs: [(name: String, text: String)], keeping: [String: DocEntry],
+        baseURL: URL, gate: LLMGate
+    ) {
+        guard task == nil else { return }
+        guard gate.acquire("trends extraction") else { state = .failed(Messages.modelBusy); return }
+        warning = nil
+        state = .extracting(done: 0, total: docs.count)
         task = Task {
             defer { task = nil; gate.release() }
-            var failed = 0
+            var result = keeping
+            var skipped: [String] = []
             do {
-                for hash in removed { byDocHash[hash] = nil }
-                for (index, doc) in newDocs.enumerated() {
+                for (index, doc) in docs.enumerated() {
                     try Task.checkCancellation()
+                    let hash = Self.docHash(doc.text)
                     if let entry = try await extractEntry(doc, baseURL: baseURL) {
-                        byDocHash[Self.docHash(doc.text)] = entry
+                        result[hash] = entry
                     } else {
-                        failed += 1
+                        skipped.append(hash)
                     }
-                    state = .extracting(done: index + 1, total: newDocs.count)
+                    state = .extracting(done: index + 1, total: docs.count)
                 }
-                await canonicalize(baseURL: baseURL, maxTokens: maxTokens)
+                result = Self.merge(result, skipped: skipped, previous: byDocHash)
+                let canonical = try await canonicalize(result, baseURL: baseURL)
+                try Task.checkCancellation()  // a delete/cancel during canonicalize must not commit
+                byDocHash = canonical
                 save()
-                state = Self.finalState(failed: failed, total: newDocs.count)
+                (state, warning) = Self.outcome(
+                    failed: skipped.count, total: docs.count, hasData: hasData)
             } catch is CancellationError {
-                save()
                 state = .idle
             } catch {
                 state = .failed(error.localizedDescription)
@@ -148,13 +137,27 @@ final class BiomarkerStore {
         }
     }
 
-    /// Final state of a run: skipped documents are reported by count. They
-    /// are not cached, so a Generate/Refresh retries them.
-    static func finalState(failed: Int, total: Int) -> State {
-        failed == 0 ? .idle : .failed(
-            "Biomarkers could not be extracted from \(failed) of \(total) document(s): "
-            + "the model's output was cut off or unreadable. "
-            + "The other documents are saved; run Refresh or Generate to retry.")
+    /// A run's entries: the fresh ones plus, for each skipped document, its
+    /// previous entry (last good data). Skipped documents are never cached
+    /// as empty, so a retry re-extracts them.
+    static func merge(
+        _ fresh: [String: DocEntry], skipped: [String], previous: [String: DocEntry]
+    ) -> [String: DocEntry] {
+        var out = fresh
+        for hash in skipped { out[hash] = previous[hash] }
+        return out
+    }
+
+    /// Final state and non-fatal warning of a run. `.failed` only when nothing
+    /// is left to show; otherwise the charts stay and a warning explains.
+    static func outcome(failed: Int, total: Int, hasData: Bool) -> (state: State, warning: String?) {
+        guard failed > 0 else { return (.idle, nil) }
+        if failed < total {
+            return (.idle, "\(failed) of \(total) documents not extracted: "
+                + "output cut off or unreadable.")
+        }
+        if hasData { return (.idle, "No document extracted. Showing previous results.") }
+        return (.failed("No document extracted: output cut off or unreadable."), nil)
     }
 
     /// True when some current document isn't in the cache, or a cached
@@ -171,11 +174,14 @@ final class BiomarkerStore {
         cancel()
         byDocHash = [:]
         state = .idle
+        warning = nil
         try? FileManager.default.removeItem(at: fileURL)
     }
 
     /// Drop cache entries that came from a now-deleted document.
     func removeDocument(_ name: String) {
+        cancel()  // a running extraction would write the entry back from its snapshot
+        warning = nil
         let kept = byDocHash.filter { $0.value.sourceDoc != name }
         guard kept.count != byDocHash.count else { return }
         byDocHash = kept
@@ -192,12 +198,16 @@ final class BiomarkerStore {
     /// Second LLM pass: merge synonym/variant/translation names of the same
     /// measurement into one canonical name + panel across all documents.
     /// Mirrors the Python `_canonicalize_measurement_names`.
-    private func canonicalize(baseURL: URL, maxTokens: Int) async {
+    /// Best-effort: any failure returns `entries` unchanged; only cancellation
+    /// propagates, so a cancelled run saves nothing.
+    private func canonicalize(
+        _ entries: [String: DocEntry], baseURL: URL
+    ) async throws -> [String: DocEntry] {
         // Collect unique identities, assigning stable ids.
         var idToIdentity: [String: Identity] = [:]
         var seen = Set<Identity>()
         var identities: [[String: String]] = []
-        for entry in byDocHash.values {
+        for entry in entries.values {
             for m in entry.measurements {
                 let name = m.name.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !name.isEmpty else { continue }
@@ -213,16 +223,23 @@ final class BiomarkerStore {
                                    "panel": identity.panel, "unit": identity.unit])
             }
         }
-        guard identities.count >= 2 else { return }
+        guard identities.count >= 2 else { return entries }
 
         guard let payload = try? JSONSerialization.data(withJSONObject: identities),
-              let userJSON = String(data: payload, encoding: .utf8),
-              let content = try? await LLMStream.complete(
-                  system: Biomarkers.canonicalizePrompt, user: userJSON,
-                  baseURL: baseURL, maxTokens: maxTokens)
-        else { return }
+              let userJSON = String(data: payload, encoding: .utf8)
+        else { return entries }
+        let content: String
+        do {
+            content = try await LLMStream.complete(
+                system: Biomarkers.canonicalizePrompt, user: userJSON,
+                baseURL: baseURL, maxTokens: Self.extractionMaxTokens)
+        } catch let cancel as CancellationError {
+            throw cancel
+        } catch {
+            return entries
+        }
 
-        guard let obj = Self.parseJSONObject(content) else { return }
+        guard let obj = Self.parseJSONObject(content) else { return entries }
 
         // Build identity -> (canonicalName, canonicalPanel).
         var mapping: [Identity: (name: String, panel: String)] = [:]
@@ -234,10 +251,11 @@ final class BiomarkerStore {
                 .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             if !cName.isEmpty { mapping[identity] = (cName, cPanel) }
         }
-        guard !mapping.isEmpty else { return }
+        guard !mapping.isEmpty else { return entries }
 
-        // Apply mapping in place.
-        for (hash, entry) in byDocHash {
+        // Apply the mapping to a copy.
+        var out = entries
+        for (hash, entry) in entries {
             var updated = entry.measurements
             for i in updated.indices {
                 let m = updated[i]
@@ -252,8 +270,9 @@ final class BiomarkerStore {
                     if !canonical.panel.isEmpty { updated[i].panel = canonical.panel }
                 }
             }
-            byDocHash[hash]?.measurements = updated
+            out[hash]?.measurements = updated
         }
+        return out
     }
 
     /// Extract the first JSON object from possibly-fenced model output.

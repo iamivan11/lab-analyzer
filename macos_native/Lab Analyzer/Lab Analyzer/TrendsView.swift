@@ -13,7 +13,6 @@ import SwiftUI
 struct TrendsView: View {
     @Environment(BiomarkerStore.self) private var store
     @Environment(DocumentStore.self) private var documents
-    @Environment(SettingsStore.self) private var settings
     @Environment(LlamaServer.self) private var server
     @Environment(ParseController.self) private var parser
     @Environment(LLMGate.self) private var gate
@@ -82,7 +81,17 @@ struct TrendsView: View {
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         default:
-            charts
+            VStack(spacing: 0) {
+                if let warning = store.warning {
+                    Label(warning, systemImage: "exclamationmark.triangle")
+                        .font(.callout)
+                        .foregroundStyle(.orange)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 8)
+                }
+                charts
+            }
         }
     }
 
@@ -142,12 +151,12 @@ struct TrendsView: View {
 
     private func generate() {
         guard let base = server.baseURL else { return }
-        store.generate(documents: parsedDocuments, baseURL: base, maxTokens: settings.maxTokens, gate: gate)
+        store.generate(documents: parsedDocuments, baseURL: base, gate: gate)
     }
 
     private func refresh() {
         guard let base = server.baseURL else { return }
-        store.refresh(documents: parsedDocuments, baseURL: base, maxTokens: settings.maxTokens, gate: gate)
+        store.refresh(documents: parsedDocuments, baseURL: base, gate: gate)
     }
 
     private func groupedByPanel(_ series: [BiomarkerSeries]) -> [(panel: String, series: [BiomarkerSeries])] {
@@ -220,7 +229,6 @@ private struct BiomarkerChart: View {
     TrendsView()
         .environment(BiomarkerStore())
         .environment(DocumentStore())
-        .environment(SettingsStore())
         .environment(LlamaServer())
         .environment(ParseController())
         .environment(LLMGate())

@@ -142,7 +142,7 @@ enum DocumentParser {
         var pages: [String] = []
         for (index, jpeg) in images.enumerated() {
             try Task.checkCancellation()
-            let text = try await extract(jpeg: jpeg, baseURL: baseURL)
+            let text = try await extract(jpeg: jpeg, page: index + 1, baseURL: baseURL)
             pages.append(try await sanitize(page: text, baseURL: baseURL))
             let done = index + 1
             await MainActor.run { onPage(done, images.count) }
@@ -283,7 +283,7 @@ enum DocumentParser {
 
     // MARK: Vision request
 
-    private static func extract(jpeg: Data, baseURL: URL) async throws -> String {
+    private static func extract(jpeg: Data, page: Int, baseURL: URL) async throws -> String {
         let dataURI = "data:image/jpeg;base64,\(jpeg.base64EncodedString())"
         let body: [String: Any] = [
             "model": "local",
@@ -320,6 +320,10 @@ enum DocumentParser {
             let content = message["content"] as? String
         else {
             throw LlamaError.message("Could not read the model's response.")
+        }
+        // Truncated text would be saved as if complete; fail the document instead.
+        guard choices.first?["finish_reason"] as? String == "stop" else {
+            throw LlamaError.message("Page \(page) cut off at the output limit; document not saved.")
         }
         return content.trimmingCharacters(in: .whitespacesAndNewlines)
     }

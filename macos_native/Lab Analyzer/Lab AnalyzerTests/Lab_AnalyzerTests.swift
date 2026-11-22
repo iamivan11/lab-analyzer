@@ -37,20 +37,32 @@ struct Lab_AnalyzerTests {
     }
 
     @Test func sanitizedPageKeptOnlyOnCleanStopAndEnoughText() {
-        let raw = String(repeating: "x", count: 100)
-        let ok = String(repeating: "x", count: 60)
+        let raw = String(repeating: "x", count: 1000)
+        let ok = String(repeating: "x", count: 600)
         #expect(DocumentParser.keepSanitized(ok, finishReason: "stop", raw: raw))
         #expect(!DocumentParser.keepSanitized(ok, finishReason: "length", raw: raw))
         #expect(!DocumentParser.keepSanitized(ok, finishReason: nil, raw: raw))
-        #expect(!DocumentParser.keepSanitized(String(repeating: "x", count: 39), finishReason: "stop", raw: raw))
+        #expect(!DocumentParser.keepSanitized(String(repeating: "x", count: 399), finishReason: "stop", raw: raw))
         #expect(!DocumentParser.keepSanitized("  \n", finishReason: "stop", raw: raw))
     }
 
     @MainActor
-    @Test func extractionFinalStateReportsFailedCount() {
-        #expect(BiomarkerStore.finalState(failed: 0, total: 3) == .idle)
-        guard case .failed(let message) = BiomarkerStore.finalState(failed: 2, total: 5)
-        else { Issue.record("expected .failed"); return }
-        #expect(message.contains("2 of 5"))
+    @Test func skippedDocumentKeepsLastGoodEntryOrStaysAbsent() {
+        let old = DocEntry(sourceDoc: "a.pdf", measurements: [])
+        let new = DocEntry(sourceDoc: "b.pdf", measurements: [])
+        let merged = BiomarkerStore.merge(
+            ["b": new], skipped: ["a", "c"], previous: ["a": old, "gone": old])
+        #expect(Set(merged.keys) == ["a", "b"])  // "c" had no previous; "gone" is pruned
+    }
+
+    @MainActor
+    @Test func outcomeKeepsChartsUnlessNothingToShow() {
+        #expect(BiomarkerStore.outcome(failed: 0, total: 3, hasData: true) == (.idle, nil))
+        #expect(BiomarkerStore.outcome(failed: 2, total: 5, hasData: true)
+            == (.idle, "2 of 5 documents not extracted: output cut off or unreadable."))
+        #expect(BiomarkerStore.outcome(failed: 3, total: 3, hasData: true)
+            == (.idle, "No document extracted. Showing previous results."))
+        #expect(BiomarkerStore.outcome(failed: 3, total: 3, hasData: false)
+            == (.failed("No document extracted: output cut off or unreadable."), nil))
     }
 }
