@@ -207,6 +207,12 @@ private struct BiomarkerChart: View {
             }
             .frame(height: 200)
             .chartXAxis { AxisMarks(format: .dateTime.year().month()) }
+
+            if series.hiddenPoints > 0 {
+                Text("\(series.hiddenPoints) point\(series.hiddenPoints == 1 ? "" : "s") hidden")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         }
         .padding(16)
         .background(.quaternary.opacity(0.4))

@@ -353,44 +353,49 @@ final class BiomarkerStore {
             for m in entry.measurements { grouped[m.name, default: []].append(m) }
         }
 
-        var out: [BiomarkerSeries] = []
-        for (name, measurements) in grouped {
-            var points: [SeriesPoint] = []
-            var dates = Set<Date>()
-            // The canonical unit for this series — set by the first point;
-            // points whose converted unit differs are dropped so we never
-            // mix scales on one chart (mirrors the Python aggregate).
-            var seriesUnit = ""
-            for m in measurements {
-                guard let iso = m.date, let date = Self.parseDate(iso) else { continue }
-                // Convert value + reference bounds into the canonical unit.
-                let (value, canonicalUnit) = BiomarkerUnits.convert(name: name, value: m.value, unit: m.unit)
-                let (refLow, _) = BiomarkerUnits.convert(name: name, value: m.refLow, unit: m.unit)
-                let (refHigh, _) = BiomarkerUnits.convert(name: name, value: m.refHigh, unit: m.unit)
-                guard let value else { continue }
-                if seriesUnit.isEmpty { seriesUnit = canonicalUnit }
-                else if !canonicalUnit.isEmpty, canonicalUnit != seriesUnit { continue }
-                dates.insert(date)
-                points.append(SeriesPoint(
-                    date: date, value: value,
-                    refLow: refLow, refHigh: refHigh,
-                    inRange: Self.inRange(value, low: refLow, high: refHigh)
-                ))
-            }
-            guard dates.count >= 2 else { continue }
-            points.sort { $0.date < $1.date }
-            // Pick the most common panel deterministically (byDocHash is an
-            // unordered dictionary, so `.first` would vary across runs).
-            let panelCounts = Dictionary(
-                grouping: measurements.map { $0.panel.isEmpty ? "Other" : $0.panel },
-                by: { $0 }
-            ).mapValues(\.count)
-            let panel = panelCounts
-                .sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
-                .first?.key ?? "Other"
-            out.append(BiomarkerSeries(name: name, panel: panel, unit: seriesUnit, points: points))
-        }
+        let out = grouped.compactMap { Self.buildSeries(name: $0.key, measurements: $0.value) }
         return out.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    /// One marker's series, or nil without at least two distinct dates.
+    static func buildSeries(name: String, measurements: [Measurement]) -> BiomarkerSeries? {
+        var points: [SeriesPoint] = []
+        var dates = Set<Date>()
+        var hidden = 0
+        // The unit for this series — the most common one among dated points
+        // (deterministic); points in another unit (or with none) are dropped
+        // so we never mix scales on one chart.
+        let seriesUnit = BiomarkerUnits.seriesUnit(
+            name: name,
+            reported: measurements.filter { $0.date.flatMap(parseDate) != nil }.map(\.unit))
+        let seriesKey = BiomarkerUnits.unitKey(name: name, unit: seriesUnit)
+        for m in measurements {
+            guard let iso = m.date, let date = parseDate(iso) else { continue }
+            // Convert value + reference bounds into the canonical unit.
+            let (value, _) = BiomarkerUnits.convert(name: name, value: m.value, unit: m.unit)
+            let (refLow, _) = BiomarkerUnits.convert(name: name, value: m.refLow, unit: m.unit)
+            let (refHigh, _) = BiomarkerUnits.convert(name: name, value: m.refHigh, unit: m.unit)
+            guard let value else { continue }
+            guard BiomarkerUnits.unitKey(name: name, unit: m.unit) == seriesKey else { hidden += 1; continue }
+            dates.insert(date)
+            points.append(SeriesPoint(
+                date: date, value: value,
+                refLow: refLow, refHigh: refHigh,
+                inRange: inRange(value, low: refLow, high: refHigh)
+            ))
+        }
+        guard dates.count >= 2 else { return nil }
+        points.sort { $0.date < $1.date }
+        // Pick the most common panel deterministically (byDocHash is an
+        // unordered dictionary, so `.first` would vary across runs).
+        let panelCounts = Dictionary(
+            grouping: measurements.map { $0.panel.isEmpty ? "Other" : $0.panel },
+            by: { $0 }
+        ).mapValues(\.count)
+        let panel = panelCounts
+            .sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
+            .first?.key ?? "Other"
+        return BiomarkerSeries(name: name, panel: panel, unit: seriesUnit, points: points, hiddenPoints: hidden)
     }
 
     /// One- and two-sided reference-range membership.

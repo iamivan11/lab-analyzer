@@ -180,4 +180,86 @@ struct Lab_AnalyzerTests {
         chats.deleteAll()
         #expect(ChatService.summaries.isEmpty)
     }
+
+    // MARK: Unit conversion
+
+    @Test func fixedConversionsMatchReferences() {
+        func conv(_ n: String, _ v: Double, _ u: String) -> (Double?, String) {
+            BiomarkerUnits.convert(name: n, value: v, unit: u)
+        }
+        #expect(abs(conv("HbA1c", 48, "mmol/mol").0! - 6.5) < 0.05)  // affine, not just x0.0915
+        #expect(conv("HbA1c", 6.5, "%").0 == 6.5)
+        #expect(abs(conv("Prolactin", 424, "mIU/L").0! - 20.0) < 0.05)
+        #expect(abs(conv("Prolactin", 424, "µIU/mL").0! - 20.0) < 0.05)
+        #expect(abs(conv("Urea", 30, "mg/dL").0! - 5.0) < 0.01)
+        #expect(abs(conv("BUN", 14, "mg/dL").0! - 5.0) < 0.01)
+        #expect(abs(conv("Blood Urea Nitrogen", 14, "mg/dL").0! - 5.0) < 0.01)
+        #expect(conv("BUN", 14, "mg/dL").1 == "mmol/L")
+    }
+
+    @Test func unknownBiomarkerOrUnitPassesThrough() {
+        #expect(BiomarkerUnits.convert(name: "Glucose", value: 5, unit: "furlongs") == (5, "furlongs"))
+        #expect(BiomarkerUnits.convert(name: "Mystery", value: 5, unit: "mg/dL") == (5, "mg/dL"))
+        #expect(BiomarkerUnits.convert(name: "HbA1c", value: nil, unit: "mmol/mol") == (nil, "mmol/mol"))
+    }
+
+    @Test func seriesUnitIsMajorityWithDeterministicTies() {
+        // 2 mg/dL points convert to mmol/L; 1 native mmol/L; majority is mmol/L regardless of order.
+        #expect(BiomarkerUnits.seriesUnit(name: "Glucose", reported: ["mg/dL", "mmol/L", "mg/dL"]) == "mmol/L")
+        // Unknown biomarker: units kept as reported; majority wins, order does not matter.
+        #expect(BiomarkerUnits.seriesUnit(name: "Foo", reported: ["a", "b", "b"]) == "b")
+        #expect(BiomarkerUnits.seriesUnit(name: "Foo", reported: ["b", "b", "a"]) == "b")
+        // Tie, unknown biomarker: alphabetical.
+        #expect(BiomarkerUnits.seriesUnit(name: "Foo", reported: ["z", "a"]) == "a")
+        #expect(BiomarkerUnits.seriesUnit(name: "Foo", reported: ["a", "z"]) == "a")
+        // Tie with a known biomarker: canonical-table unit wins over alphabetical ("furlongs" < "mmol/L").
+        #expect(BiomarkerUnits.seriesUnit(name: "Glucose", reported: ["furlongs", "mmol/L"]) == "mmol/L")
+        #expect(BiomarkerUnits.seriesUnit(name: "Glucose", reported: []) == "")
+    }
+
+    @Test func unitNormalizationFoldsMicroSignsAndQualifiers() {
+        let micro = "\u{B5}", greek = "\u{3BC}"
+        for mu in [micro, greek] {
+            #expect(abs(BiomarkerUnits.convert(name: "Prolactin", value: 424, unit: mu + "IU/mL").0! - 20.0) < 0.05)
+            #expect(BiomarkerUnits.convert(name: "Creatinine", value: 80, unit: mu + "mol/L") == (80, "umol/L"))
+            #expect(BiomarkerUnits.convert(name: "TSH", value: 2, unit: mu + "IU/mL") == (2, "mIU/L"))
+        }
+        #expect(BiomarkerUnits.convert(name: "HbA1c", value: 6.5, unit: "% (NGSP)") == (6.5, "%"))
+        #expect(abs(BiomarkerUnits.convert(name: "HbA1c", value: 48, unit: "mmol/mol (IFCC)").0! - 6.5) < 0.05)
+    }
+
+    @Test func seriesUnitUnifiesCaseAndSpaceVariantsOfUnknownUnits() {
+        #expect(BiomarkerUnits.seriesUnit(name: "Foo", reported: ["mg/dL", "mg/dl ", "mmol/L"]) == "mg/dL")
+        #expect(BiomarkerUnits.unitKey(name: "Foo", unit: "mg/dL") == BiomarkerUnits.unitKey(name: "Foo", unit: " Mg/Dl"))
+    }
+
+    private func point(_ name: String, _ v: Double, _ unit: String, _ day: Int) -> Lab_Analyzer.Measurement {
+        Lab_Analyzer.Measurement(name: name, panel: "Glucose", value: v, unit: unit, refLow: nil, refHigh: nil,
+                    date: "2024-01-0\(day)")
+    }
+
+    @MainActor
+    @Test func buildSeriesDropsOtherAndEmptyUnitsAndCountsThem() throws {
+        // HbA1c: 2x %, 1x mmol/mol (converts, kept), 1x unitless 48 (must not plot as 48 %).
+        let ms = [point("HbA1c", 6.0, "%", 1), point("HbA1c", 6.5, "%", 2),
+                  point("HbA1c", 48, "mmol/mol", 3), point("HbA1c", 48, "", 4)]
+        for order in [ms, ms.reversed()] {
+            let s = try #require(BiomarkerStore.buildSeries(name: "HbA1c", measurements: order))
+            #expect(s.unit == "%")
+            #expect(s.points.count == 3)
+            #expect(s.hiddenPoints == 1)
+        }
+    }
+
+    @MainActor
+    @Test func buildSeriesTieIsDeterministic() throws {
+        let ms = [point("Glucose", 5, "mmol/L", 1), point("Glucose", 6, "mmol/L", 2),
+                  point("Glucose", 7, "furlongs", 3), point("Glucose", 8, "furlongs", 4)]
+        for order in [ms, ms.reversed()] {
+            let s = try #require(BiomarkerStore.buildSeries(name: "Glucose", measurements: order))
+            #expect(s.unit == "mmol/L")
+            #expect(s.hiddenPoints == 2)
+        }
+        #expect(BiomarkerStore.buildSeries(name: "Glucose", measurements: [ms[0]]) == nil)
+    }
 }

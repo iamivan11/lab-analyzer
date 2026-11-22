@@ -43,6 +43,8 @@ struct BiomarkerSeries: Identifiable {
     let panel: String
     let unit: String
     let points: [SeriesPoint]
+    /// Dated points left out because they were in another (or no) unit.
+    let hiddenPoints: Int
     var id: String { name }
 }
 
@@ -61,6 +63,8 @@ enum Biomarkers {
     - For rows with several values/dimensions, emit a separate object for \
     each value (e.g. left testis length, width, volume become separate).
     - Translate non-English names, panels, units, and dates into English.
+    - Keep "BUN", "urea nitrogen" and "blood urea nitrogen" named "BUN"; never \
+    rename them to "Urea". Use "Urea" only when the report says urea itself.
     - Each element has exactly these keys:
       - "name": canonical English biomarker name (short, standardized; \
     distinguish total vs free, LDL vs HDL, left vs right, length vs volume).
