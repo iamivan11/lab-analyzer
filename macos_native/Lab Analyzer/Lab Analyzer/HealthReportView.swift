@@ -22,17 +22,6 @@ struct HealthReportView: View {
 
     @State private var exporting = false
 
-    /// Parsed documents available to feed the report.
-    private var parsedDocuments: [(name: String, text: String)] {
-        documents.files.compactMap { file in
-            let url = AppPaths.parsedMarkdownURL(forDocument: file.name)
-            guard let text = SecureFile.readString(url),
-                  !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            else { return nil }
-            return (file.name, text)
-        }
-    }
-
     var body: some View {
         VStack(spacing: 0) {
             toolbar
@@ -79,13 +68,13 @@ struct HealthReportView: View {
     }
 
     private var canGenerate: Bool {
-        server.baseURL != nil && !parsedDocuments.isEmpty
+        server.baseURL != nil && !documents.parsedDocuments.isEmpty
             && !report.isGenerating && !gate.isBusy
     }
 
     private var canRefresh: Bool {
         canGenerate && report.hasReport
-            && !report.newDocuments(among: parsedDocuments).isEmpty
+            && !report.newDocuments(among: documents.parsedDocuments).isEmpty
     }
 
     // MARK: Content
@@ -132,7 +121,7 @@ struct HealthReportView: View {
 
     private var hint: String {
         if server.baseURL == nil { return "Load a model in Models first." }
-        if parsedDocuments.isEmpty {
+        if documents.parsedDocuments.isEmpty {
             return "Parse at least one document (Medical Documents → Parse), then Generate."
         }
         return "Click Generate to synthesize a report from your parsed documents."
@@ -151,7 +140,7 @@ struct HealthReportView: View {
     private func generate() {
         guard let base = server.baseURL else { return }
         report.generate(
-            documents: parsedDocuments,
+            documents: documents.parsedDocuments,
             profileContext: profileStore.profile.contextString,
             baseURL: base, contextSize: server.contextSize, maxTokens: settings.maxTokens, gate: gate
         )
@@ -160,7 +149,7 @@ struct HealthReportView: View {
     private func refresh() {
         guard let base = server.baseURL else { return }
         report.update(
-            newDocuments: report.newDocuments(among: parsedDocuments),
+            newDocuments: report.newDocuments(among: documents.parsedDocuments),
             profileContext: profileStore.profile.contextString,
             baseURL: base, contextSize: server.contextSize, maxTokens: settings.maxTokens, gate: gate
         )

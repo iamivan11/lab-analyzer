@@ -17,16 +17,6 @@ struct TrendsView: View {
     @Environment(ParseController.self) private var parser
     @Environment(LLMGate.self) private var gate
 
-    private var parsedDocuments: [(name: String, text: String)] {
-        documents.files.compactMap { file in
-            let url = AppPaths.parsedMarkdownURL(forDocument: file.name)
-            guard let text = SecureFile.readString(url),
-                  !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            else { return nil }
-            return (file.name, text)
-        }
-    }
-
     var body: some View {
         VStack(spacing: 0) {
             toolbar
@@ -62,11 +52,11 @@ struct TrendsView: View {
     }
 
     private var canGenerate: Bool {
-        server.baseURL != nil && !parsedDocuments.isEmpty && !store.isBusy && !gate.isBusy
+        server.baseURL != nil && !documents.parsedDocuments.isEmpty && !store.isBusy && !gate.isBusy
     }
 
     private var canRefresh: Bool {
-        canGenerate && store.hasData && store.hasPendingRefresh(documents: parsedDocuments)
+        canGenerate && store.hasData && store.hasPendingRefresh(currentHashes: documents.parsedHashes)
     }
 
     // MARK: Content
@@ -130,7 +120,7 @@ struct TrendsView: View {
 
     private var hint: String {
         if server.baseURL == nil { return "Load a model in Models first." }
-        if parsedDocuments.isEmpty {
+        if documents.parsedDocuments.isEmpty {
             return "Parse documents (Medical Documents → Parse), then Generate."
         }
         if store.hasData {
@@ -151,12 +141,12 @@ struct TrendsView: View {
 
     private func generate() {
         guard let base = server.baseURL else { return }
-        store.generate(documents: parsedDocuments, baseURL: base, gate: gate)
+        store.generate(documents: documents.parsedDocuments, baseURL: base, gate: gate)
     }
 
     private func refresh() {
         guard let base = server.baseURL else { return }
-        store.refresh(documents: parsedDocuments, baseURL: base, gate: gate)
+        store.refresh(documents: documents.parsedDocuments, baseURL: base, gate: gate)
     }
 
     private func groupedByPanel(_ series: [BiomarkerSeries]) -> [(panel: String, series: [BiomarkerSeries])] {

@@ -162,9 +162,8 @@ final class BiomarkerStore {
 
     /// True when some current document isn't in the cache, or a cached
     /// document was removed — i.e. a Refresh would change something.
-    func hasPendingRefresh(documents: [(name: String, text: String)]) -> Bool {
-        let currentHashes = Set(documents.map { Self.docHash($0.text) })
-        if documents.contains(where: { byDocHash[Self.docHash($0.text)] == nil }) { return true }
+    func hasPendingRefresh(currentHashes: Set<String>) -> Bool {
+        if currentHashes.contains(where: { byDocHash[$0] == nil }) { return true }
         return byDocHash.keys.contains { !currentHashes.contains($0) }
     }
 
