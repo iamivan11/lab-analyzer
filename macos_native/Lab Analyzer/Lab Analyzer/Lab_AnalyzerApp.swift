@@ -11,10 +11,10 @@ struct Lab_AnalyzerApp: App {
     @State private var downloader = ModelDownloader()
     @State private var server = LlamaServer()
     @State private var profileStore = ProfileStore()
-    @State private var documentStore = DocumentStore()
+    @State private var documentStore: DocumentStore
     @State private var settingsStore = SettingsStore()
     @State private var chatStore = ChatStore()
-    @State private var parseController = ParseController()
+    @State private var parseController: ParseController
     @State private var healthReport = HealthReportStore()
     @State private var biomarkerStore = BiomarkerStore()
     @State private var documentIndex = DocumentIndex()
@@ -24,6 +24,9 @@ struct Lab_AnalyzerApp: App {
     @State private var gate = LLMGate()
 
     init() {
+        let documents = DocumentStore()
+        _documentStore = State(initialValue: documents)
+        _parseController = State(initialValue: ParseController(documents: documents))
         AppLifecycle.start()
     }
 

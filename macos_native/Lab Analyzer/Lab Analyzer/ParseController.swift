@@ -37,6 +37,11 @@ final class ParseController {
     var parseOverride: ((DocumentFile, URL) async throws
         -> (markdown: String, meta: (reportDate: String, reportType: String)))?
 
+    /// Owner of the parsed-document cache; told when a parsed file is written.
+    private let documents: DocumentStore?
+
+    init(documents: DocumentStore? = nil) { self.documents = documents }
+
     var isBusy: Bool { task != nil }
 
     func state(for file: DocumentFile) -> State {
@@ -155,6 +160,7 @@ final class ParseController {
             throw LlamaError.message(
                 "Could not save the parsed document. Check free disk space and try again.")
         }
+        documents?.reloadParsed(file)
     }
 }
 

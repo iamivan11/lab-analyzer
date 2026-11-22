@@ -22,14 +22,39 @@ struct DocumentFile: Identifiable, Hashable {
 @Observable
 final class DocumentStore {
     private(set) var files: [DocumentFile] = []
+    /// Parsed markdown + `BiomarkerStore.docHash` per parsed file, keyed by its
+    /// markdown URL (documents with the same stem share one file). Filled only
+    /// by `reloadParsed`, so reads and hashing happen on load, never in a view body.
+    private var parsed: [URL: (text: String, hash: String)] = [:]
+    /// Parsed markdown of each document that has text, in file order.
+    var parsedDocuments: [(name: String, text: String)] {
+        files.compactMap { file in
+            parsed[AppPaths.parsedMarkdownURL(forDocument: file.name)].map { (file.name, $0.text) }
+        }
+    }
+    /// Content hashes of `parsedDocuments`.
+    var parsedHashes: Set<String> {
+        Set(files.compactMap { parsed[AppPaths.parsedMarkdownURL(forDocument: $0.name)]?.hash })
+    }
+    /// Test seam: counts or replaces disk reads of parsed markdown.
+    private let readText: (URL) -> String?
 
     /// File types the importer accepts — mirrors the Python
     /// SUPPORTED_EXTENSIONS (.pdf, .png, .jpeg, .jpg).
     static let allowedTypes: [UTType] = [.pdf, .png, .jpeg]
 
-    init() { refresh() }
+    init(readText: @escaping (URL) -> String? = SecureFile.readString) {
+        self.readText = readText
+        refresh()
+    }
 
+    /// List the documents folder and re-read every parsed markdown.
     func refresh() {
+        listFiles()
+        reloadParsed()
+    }
+
+    private func listFiles() {
         let dir = AppPaths.documentsDir
         let keys: Set<URLResourceKey> = [.fileSizeKey]
         let contents = (try? FileManager.default.contentsOfDirectory(
@@ -43,6 +68,24 @@ final class DocumentStore {
                 return DocumentFile(url: url, sizeBytes: Int64(size))
             }
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    /// Re-read every parsed markdown. Call on lock/unlock: while locked the
+    /// encrypted files fail to read, which drops the plaintext from memory.
+    func reloadParsed() {
+        parsed = [:]
+        for file in files { reloadParsed(file) }
+    }
+
+    /// Re-read one document's parsed markdown (after it was written); a
+    /// missing or blank file drops its entry.
+    func reloadParsed(_ file: DocumentFile) {
+        let url = AppPaths.parsedMarkdownURL(forDocument: file.name)
+        if let text = readText(url), !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            parsed[url] = (text, BiomarkerStore.docHash(text))
+        } else {
+            parsed[url] = nil
+        }
     }
 
     /// Copy picked files into the documents directory. Skips names that
@@ -70,7 +113,8 @@ final class DocumentStore {
 
     func delete(_ file: DocumentFile) {
         removeArtifacts(for: file)
-        refresh()
+        parsed[AppPaths.parsedMarkdownURL(forDocument: file.name)] = nil
+        listFiles()
     }
 
     func deleteAll() {

@@ -18,6 +18,7 @@ struct RootView: View {
     @Environment(SecurityStore.self) private var security
     @Environment(ProfileStore.self) private var profileStore
     @Environment(ChatStore.self) private var chatStore
+    @Environment(DocumentStore.self) private var documentStore
     @Environment(BiomarkerStore.self) private var biomarkerStore
     @Environment(DocumentIndex.self) private var documentIndex
     @Environment(HealthReportStore.self) private var healthReport
@@ -36,6 +37,7 @@ struct RootView: View {
             }
         }
         .onChange(of: security.isLocked) { _, locked in
+            documentStore.reloadParsed()  // locked: drops the cached plaintext
             if !locked { reloadStores() }
         }
         // Launch auto-load; re-runs once unlocked / onboarded.
