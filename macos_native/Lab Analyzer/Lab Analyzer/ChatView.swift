@@ -249,11 +249,13 @@ struct ChatView: View {
         let prompt = input.trimmingCharacters(in: .whitespacesAndNewlines)
         input = ""
         chats.messages.append(ChatMessage(role: .user, content: prompt))
+        // Save the user turn + title right away, before the empty assistant
+        // placeholder exists, so a quit mid-prefill can't restore an empty bubble.
+        chats.persist()
 
         let assistant = ChatMessage(role: .assistant, content: "")
         chats.messages.append(assistant)
         let assistantID = assistant.id
-        chats.persist()  // save the user turn + title right away
         isStreaming = true
 
         streamTask = Task {
@@ -290,9 +292,9 @@ struct ChatView: View {
                 var compressedRetry = false
                 while true {
                     do {
-                        for try await delta in LLMStream.stream(
+                        try await LLMStream.stream(
                             messages: apiMessages, baseURL: base, maxTokens: settings.maxTokens
-                        ) {
+                        ) { delta in
                             if let idx = chats.messages.firstIndex(where: { $0.id == assistantID }) {
                                 chats.messages[idx].content += delta
                             }
@@ -323,14 +325,16 @@ struct ChatView: View {
                     chats.messages[idx].content = Messages.chatEmptyResponse
                 }
             } catch is CancellationError {
-                // Cancellation during app quit vs. a user-pressed Stop. On quit
-                // we leave a note (persisted) so it's visible after reopening;
-                // a user stop just keeps whatever streamed so far.
-                if AppLifecycle.isTerminating,
-                   let idx = chats.messages.firstIndex(where: { $0.id == assistantID }),
+                // Quit: leave a note (persisted) so it's visible after
+                // reopening. User Stop: keep whatever streamed so far, and
+                // drop the bubble if nothing did (stopped during prefill).
+                if let idx = chats.messages.firstIndex(where: { $0.id == assistantID }),
                    chats.messages[idx].content.isEmpty {
-                    chats.messages[idx].content = Messages.chatInterruptedOnClose
-                    chats.persist()
+                    if AppLifecycle.isTerminating {
+                        chats.messages[idx].content = Messages.chatInterruptedOnClose
+                    } else {
+                        chats.messages.remove(at: idx)
+                    }
                 }
             } catch let error as FriendlyError {
                 // Already a finished user-facing message (e.g. token-limit /

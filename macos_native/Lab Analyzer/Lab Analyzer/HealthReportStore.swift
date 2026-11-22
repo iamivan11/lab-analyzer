@@ -23,6 +23,9 @@ final class HealthReportStore {
     private(set) var markdown: String = ""
     private(set) var state: State = .idle
     private var task: Task<Void, Never>?
+    /// Report shown before the running generation cleared it; restored when
+    /// the run is cancelled or truncated, so the saved report stays intact.
+    private var previousMarkdown = ""
 
     var hasReport: Bool { !markdown.isEmpty }
     var isGenerating: Bool {
@@ -116,6 +119,7 @@ final class HealthReportStore {
         guard gate.acquire("health report") else {
             state = .failed(Messages.modelBusy); return
         }
+        previousMarkdown = markdown
         if reset { markdown = "" }
         state = .generating(tokens: 0)
         // The report needs room; floor at 16k like the Python version.
@@ -125,20 +129,33 @@ final class HealthReportStore {
             defer { task = nil; gate.release() }
             var tokens = 0
             do {
-                for try await delta in LLMStream.stream(
+                let reason = try await LLMStream.stream(
                     system: system, user: user, baseURL: baseURL, maxTokens: budget
-                ) {
+                ) { delta in
                     markdown += delta
                     tokens += 1
                     if tokens % 8 == 0 { state = .generating(tokens: tokens) }
+                }
+                // Anything but a clean stop (cut off, dropped connection)
+                // would replace a complete report with a fragment.
+                guard reason == "stop" else {
+                    markdown = previousMarkdown
+                    state = .failed(reason == "length"
+                        ? Messages.healthReportTruncated : Messages.healthReportIncomplete)
+                    return
                 }
                 usedDocuments = used
                 state = .idle
                 save()
             } catch is CancellationError {
+                markdown = previousMarkdown
                 state = .idle
-                if !markdown.isEmpty { save() }
+            } catch is FriendlyError {
+                // Zero-content "length": the model spent its budget on reasoning.
+                markdown = previousMarkdown
+                state = .failed(Messages.healthReportTruncated)
             } catch {
+                markdown = previousMarkdown
                 state = .failed(error.localizedDescription)
             }
         }
@@ -151,6 +168,7 @@ final class HealthReportStore {
     func delete() {
         cancel()
         markdown = ""
+        previousMarkdown = ""  // the cancelled run must not restore it
         usedDocuments = []
         state = .idle
         try? FileManager.default.removeItem(at: fileURL)

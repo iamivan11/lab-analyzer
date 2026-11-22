@@ -20,15 +20,22 @@ enum LLMStream {
         var lastError: Error = LlamaError.message("Request failed.")
         for attempt in 1...attempts {
             do { return try await operation() }
-            catch is CancellationError { throw CancellationError() }
             catch {
+                if isCancellation(error) { throw CancellationError() }
                 lastError = error
                 if attempt == attempts || !isTransient(error) { throw error }
-                try? await Task.sleep(nanoseconds: delay)
+                try await Task.sleep(nanoseconds: delay)
                 delay *= 2
             }
         }
         throw lastError
+    }
+
+    /// URLSession reports a cancelled task as URLError(.cancelled), not
+    /// CancellationError.
+    private static func isCancellation(_ error: Error) -> Bool {
+        error is CancellationError || Task.isCancelled
+            || (error as? URLError)?.code == .cancelled
     }
 
     private static func isTransient(_ error: Error) -> Bool {
@@ -46,85 +53,87 @@ enum LLMStream {
         }
     }
 
-    /// Stream content deltas for a raw message array.
+    /// Stream content deltas for a raw message array into `onDelta`; returns
+    /// the server's `finish_reason` ("stop", "length", ...) so callers can
+    /// detect truncation. Throws `CancellationError` when the task is
+    /// cancelled — an AsyncThrowingStream would just end silently, which
+    /// callers cannot tell from completion.
+    @discardableResult
     static func stream(
-        messages: [[String: String]], baseURL: URL, maxTokens: Int
-    ) -> AsyncThrowingStream<String, Error> {
-        AsyncThrowingStream { continuation in
-            let task = Task {
-                do {
-                    let body: [String: Any] = [
-                        "model": "local",
-                        "messages": messages,
-                        "stream": true,
-                        "max_tokens": maxTokens,
-                        "chat_template_kwargs": ["enable_thinking": false],
-                    ]
-                    var request = URLRequest(
-                        url: baseURL.appendingPathComponent("v1/chat/completions"))
-                    request.httpMethod = "POST"
-                    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-                    request.httpBody = try JSONSerialization.data(withJSONObject: body)
-                    // Large prompts (e.g. a Health Report over every parsed
-                    // document) can spend minutes in prefill before the first
-                    // token. The default 60 s request timeout aborts that with
-                    // -1001; allow up to 10 min of idle, mirroring the Python
-                    // httpx read timeout of 600 s.
-                    request.timeoutInterval = 600
+        messages: [[String: String]], baseURL: URL, maxTokens: Int,
+        onDelta: (String) -> Void
+    ) async throws -> String? {
+        do {
+            let body: [String: Any] = [
+                "model": "local",
+                "messages": messages,
+                "stream": true,
+                "max_tokens": maxTokens,
+                "chat_template_kwargs": ["enable_thinking": false],
+            ]
+            var request = URLRequest(
+                url: baseURL.appendingPathComponent("v1/chat/completions"))
+            request.httpMethod = "POST"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONSerialization.data(withJSONObject: body)
+            // Large prompts (e.g. a Health Report over every parsed
+            // document) can spend minutes in prefill before the first
+            // token. The default 60 s request timeout aborts that with
+            // -1001; allow up to 10 min of idle, mirroring the Python
+            // httpx read timeout of 600 s.
+            request.timeoutInterval = 600
 
-                    // Retry only the connection setup (before any token is
-                    // yielded). A drop mid-stream isn't retried — partial
-                    // output already exists.
-                    let (bytes, response) = try await withRetries {
-                        try await URLSession.shared.bytes(for: request)
-                    }
-                    if let http = response as? HTTPURLResponse, http.statusCode != 200 {
-                        // Drain the body so the server's real reason (e.g.
-                        // "exceeds the available context size") reaches the user.
-                        var body = ""
-                        for try await line in bytes.lines { body += line }
-                        throw LlamaError.message(serverError(status: http.statusCode, body: body))
-                    }
-                    var yielded = false
-                    var finishReason: String?
-                    for try await line in bytes.lines {
-                        try Task.checkCancellation()
-                        guard line.hasPrefix("data:") else { continue }
-                        let payload = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
-                        if payload == "[DONE]" { break }
-                        if let reason = self.finishReason(from: payload) { finishReason = reason }
-                        if let delta = contentDelta(from: payload), !delta.isEmpty {
-                            yielded = true
-                            continuation.yield(delta)
-                        }
-                    }
-                    // Model burned its whole budget on reasoning and emitted no
-                    // content — surface the actionable message instead of an
-                    // empty bubble (mirrors Python's CHAT_TOKEN_LIMIT_NO_RESPONSE).
-                    if !yielded, finishReason == "length" {
-                        continuation.finish(
-                            throwing: FriendlyError(Messages.chatTokenLimitNoResponse))
-                    } else {
-                        continuation.finish()
-                    }
-                } catch {
-                    continuation.finish(throwing: error)
+            // Retry only the connection setup (before any token is
+            // yielded). A drop mid-stream isn't retried — partial
+            // output already exists.
+            let (bytes, response) = try await withRetries {
+                try await URLSession.shared.bytes(for: request)
+            }
+            if let http = response as? HTTPURLResponse, http.statusCode != 200 {
+                // Drain the body so the server's real reason (e.g.
+                // "exceeds the available context size") reaches the user.
+                var body = ""
+                for try await line in bytes.lines { body += line }
+                throw LlamaError.message(serverError(status: http.statusCode, body: body))
+            }
+            var yielded = false
+            var finishReason: String?
+            for try await line in bytes.lines {
+                try Task.checkCancellation()
+                guard line.hasPrefix("data:") else { continue }
+                let payload = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
+                if payload == "[DONE]" { break }
+                if let reason = self.finishReason(from: payload) { finishReason = reason }
+                if let delta = contentDelta(from: payload), !delta.isEmpty {
+                    yielded = true
+                    onDelta(delta)
                 }
             }
-            continuation.onTermination = { _ in task.cancel() }
+            try Task.checkCancellation()
+            // Model burned its whole budget on reasoning and emitted no
+            // content — surface the actionable message instead of an
+            // empty bubble (mirrors Python's CHAT_TOKEN_LIMIT_NO_RESPONSE).
+            if !yielded, finishReason == "length" {
+                throw FriendlyError(Messages.chatTokenLimitNoResponse)
+            }
+            return finishReason
+        } catch {
+            throw isCancellation(error) ? CancellationError() : error
         }
     }
 
     /// Convenience for a single system + user turn.
+    @discardableResult
     static func stream(
-        system: String, user: String, baseURL: URL, maxTokens: Int
-    ) -> AsyncThrowingStream<String, Error> {
-        stream(
+        system: String, user: String, baseURL: URL, maxTokens: Int,
+        onDelta: (String) -> Void
+    ) async throws -> String? {
+        try await stream(
             messages: [
                 ["role": "system", "content": system],
                 ["role": "user", "content": user],
             ],
-            baseURL: baseURL, maxTokens: maxTokens
+            baseURL: baseURL, maxTokens: maxTokens, onDelta: onDelta
         )
     }
 

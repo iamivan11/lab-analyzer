@@ -62,6 +62,16 @@ enum Messages {
         "The local model ran out of memory or failed during generation. "
         + "Lower Context Window or Answer Detail, or load a smaller model."
 
+    // MARK: Health report
+
+    static let healthReportTruncated =
+        "The report was cut off because the model reached its token limit, "
+        + "so it was not saved. Use fewer documents or increase Answer Detail "
+        + "in Settings, then try again."
+    static let healthReportIncomplete =
+        "The model stopped before finishing the report, so it was not saved. "
+        + "Try again."
+
     // MARK: Substring classifier (mirror of Python classify_by_substring)
 
     /// First pattern whose any needle appears in `text` (case-insensitive)

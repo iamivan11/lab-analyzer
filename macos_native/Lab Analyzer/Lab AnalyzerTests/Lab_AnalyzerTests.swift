@@ -5,15 +5,35 @@
 //  Created by Ivan on 04.06.2026.
 //
 
+import Foundation
 import Testing
 @testable import Lab_Analyzer
 
 struct Lab_AnalyzerTests {
 
-    @Test func example() async throws {
-        // Write your test here and use APIs like `#expect(...)` to check expected conditions.
-        // Swift Testing Documentation
-        // https://developer.apple.com/documentation/testing
+    // Guards the real medical-data folder: under tests the data dir must be a
+    // temp folder. The host app reads dataDir at launch, before any test runs.
+    @Test func dataDirIsIsolatedUnderTests() {
+        #expect(ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil)
+        #expect(!AppPaths.dataDir.path.contains("Application Support"))
+    }
+
+    @Test func finishReasonParsedFromFinalChunkOnly() {
+        let content = #"{"choices":[{"delta":{"content":"hi"},"finish_reason":null}]}"#
+        let last = #"{"choices":[{"delta":{},"finish_reason":"length"}]}"#
+        #expect(LLMStream.finishReason(from: content) == nil)
+        #expect(LLMStream.finishReason(from: last) == "length")
+    }
+
+    // No server needed: a cancelled task must throw, not end quietly.
+    @Test func streamThrowsCancellationErrorWhenCancelled() async {
+        let task = Task {
+            try await LLMStream.stream(
+                messages: [], baseURL: URL(string: "http://127.0.0.1:9")!, maxTokens: 1
+            ) { _ in }
+        }
+        task.cancel()
+        await #expect(throws: CancellationError.self) { try await task.value }
     }
 
 }
