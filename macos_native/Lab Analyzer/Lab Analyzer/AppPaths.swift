@@ -19,6 +19,12 @@ enum AppPaths {
         return base.appendingPathComponent(appName, isDirectory: true)
     }
 
+    /// Bundled llama-server (signed helper in Contents/Helpers), or nil if absent.
+    static var llamaServerURL: URL? {
+        let url = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/llama-server")
+        return FileManager.default.isExecutableFile(atPath: url.path) ? url : nil
+    }
+
     static var modelsDir: URL {
         dataDir.appendingPathComponent("models", isDirectory: true)
     }

@@ -45,20 +45,15 @@ final class LlamaServer {
         }
     }
 
-    /// Locate the bundled llama-server executable.
-    private var binaryURL: URL? {
-        Bundle.main.url(
-            forResource: "llama-server", withExtension: nil,
-            subdirectory: "llama-runtime"
-        )
-    }
-
-    /// Terminate any stray bundled llama-server processes (orphans from a
-    /// previous run). Safe at launch: we haven't started ours yet.
+    /// Terminate any stray llama-server processes of THIS bundle (orphans from
+    /// a previous run). Safe at launch: we haven't started ours yet. Matches
+    /// the full helper path at the start of the command line, so a copy of the
+    /// app elsewhere is left alone. (-x can't be used: our argv has arguments.)
     private static func killStrayServers() {
+        guard let path = AppPaths.llamaServerURL?.path else { return }
         let task = Process()
         task.executableURL = URL(fileURLWithPath: "/usr/bin/pkill")
-        task.arguments = ["-f", "llama-runtime/llama-server"]
+        task.arguments = ["-f", "^" + NSRegularExpression.escapedPattern(for: path) + "( |$)"]
         try? task.run()
         task.waitUntilExit()
     }
@@ -70,7 +65,7 @@ final class LlamaServer {
         stop()
         status = .starting
 
-        guard let binary = binaryURL else {
+        guard let binary = AppPaths.llamaServerURL else {
             let msg = "Bundled llama-server is missing."
             status = .failed(msg)
             throw LlamaError.message(msg)

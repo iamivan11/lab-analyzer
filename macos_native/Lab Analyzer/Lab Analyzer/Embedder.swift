@@ -40,11 +40,6 @@ final class Embedder {
             .appendingPathComponent(fileName)
     }
 
-    private var binaryURL: URL? {
-        Bundle.main.url(forResource: "llama-server", withExtension: nil,
-                        subdirectory: "llama-runtime")
-    }
-
     init() {
         // Kill our embedding server when the app quits (the chat
         // LlamaServer already reaps stray bundled servers at launch).
@@ -161,7 +156,7 @@ final class Embedder {
 
     private func startServer() async throws -> URL {
         state = .starting
-        guard let binary = binaryURL else {
+        guard let binary = AppPaths.llamaServerURL else {
             let m = "Bundled llama-server is missing."; state = .failed(m)
             throw LlamaError.message(m)
         }
