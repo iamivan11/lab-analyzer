@@ -41,4 +41,3 @@ Source: `macos_native/Lab Analyzer/Lab Analyzer/`. Runtime script: `macos_native
 - Refresh the model catalog (`Model.swift`).
 - Test manually with real PDFs.
 - Sign with a Developer ID and notarize the DMG.
-- Add the app icon images. `AppIcon.appiconset` has no images. Source art: `assets/app_icon/`.
