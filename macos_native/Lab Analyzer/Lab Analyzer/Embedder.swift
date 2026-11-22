@@ -3,10 +3,9 @@
 //  Lab Analyzer
 //
 //  Real sentence embeddings via a dedicated llama-server instance running
-//  jina-embeddings-v5 (GGUF) with --embeddings. This replaces Apple's
-//  NLEmbedding with the same model the Python app used, for RAG-quality
-//  retrieval. The small model is downloaded on first use and the server
-//  runs alongside the chat model on its own port.
+//  Nemotron-3-Embed-1B (GGUF) with --embeddings, for RAG-quality retrieval.
+//  The model is downloaded on first use and the server runs alongside the
+//  chat model on its own port.
 //
 
 import AppKit
@@ -32,10 +31,12 @@ final class Embedder {
 
     private(set) var state: State = .idle
 
-    // jina-embeddings-v5-text-small, text-matching, Q8_0 (near-lossless,
-    // ~609 MB). Stored under models/Embeddings/.
-    private let repoID = "jinaai/jina-embeddings-v5-text-small-text-matching-GGUF"
-    private let fileName = "v5-small-text-matching-Q8_0.gguf"
+    // Nemotron-3-Embed-1B, Q8_0 (1,220,292,704 bytes, 2048-d). Stored under
+    // models/Embeddings/. The id is saved in the index: vectors from another
+    // embedder are not comparable.
+    nonisolated static let modelID = "nemotron-3-embed-1b-q8_0"
+    private nonisolated static let fileName = modelID + ".gguf"
+    private let repoID = "iamivan11/Nemotron-3-Embed-1B-GGUF"
 
     private var process: Process?
     private var baseURL: URL?
@@ -49,7 +50,7 @@ final class Embedder {
     private var modelURL: URL {
         AppPaths.modelsDir
             .appendingPathComponent("Embeddings", isDirectory: true)
-            .appendingPathComponent(fileName)
+            .appendingPathComponent(Self.fileName)
     }
 
     init(startUp: (@MainActor () async throws -> URL)? = nil) {
@@ -168,7 +169,7 @@ final class Embedder {
         try FileManager.default.createDirectory(
             at: modelURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         guard let url = URL(string:
-            "https://huggingface.co/\(repoID)/resolve/main/\(fileName)?download=true")
+            "https://huggingface.co/\(repoID)/resolve/main/\(Self.fileName)?download=true")
         else { throw LlamaError.message("Bad embedding model URL.") }
 
         let dest = modelURL
@@ -204,14 +205,7 @@ final class Embedder {
         let port = try Self.findFreePort()
         let proc = Process()
         proc.executableURL = binary
-        proc.arguments = [
-            "--model", modelURL.path,
-            "--host", "127.0.0.1", "--port", String(port),
-            "--embeddings",
-            "--ctx-size", "8192",
-            "--batch-size", "8192", "--ubatch-size", "8192",
-            "--n-gpu-layers", "999", "--no-webui",
-        ]
+        proc.arguments = Self.serverArguments(model: modelURL.path, port: port)
         proc.standardOutput = FileHandle.nullDevice
         proc.standardError = FileHandle.nullDevice
         do { try proc.run() } catch {
@@ -235,6 +229,17 @@ final class Embedder {
         stop()
         let m = "Embedding model load timed out."; state = .failed(m)
         throw LlamaError.message(m)
+    }
+
+    /// Bidirectional model: every input must fit one ubatch, so ubatch = batch = ctx.
+    nonisolated static func serverArguments(model: String, port: Int) -> [String] {
+        [
+            "--model", model,
+            "--host", "127.0.0.1", "--port", String(port),
+            "--embeddings", "--pooling", "mean",
+            "--ctx-size", "4096", "--batch-size", "4096", "--ubatch-size", "4096",
+            "--n-gpu-layers", "999", "--no-webui",
+        ]
     }
 
     private func isHealthy(_ base: URL) async -> Bool {

@@ -3,7 +3,7 @@
 //  Lab AnalyzerTests
 //
 //  DocumentIndex build behaviour (delete/clear mid-build, failed documents,
-//  Jina prompt prefix) and parse-time indexing, with a fake embedder.
+//  prompt prefixes, embedder id on disk) and parse-time indexing, with a fake embedder.
 //
 
 import Foundation
@@ -35,7 +35,7 @@ private final class FakeEmbedder: TextEmbedder {
 private final class TableEmbedder: TextEmbedder {
     var table: [String: [Double]] = [:]
     func embed(_ texts: [String]) async throws -> [[Double]] {
-        texts.map { table[String($0.dropFirst(DocumentIndex.embedPrefix.count))] ?? [0] }
+        texts.map { table[String($0.drop { $0 != " " }.dropFirst())] ?? [0] }
     }
 }
 
@@ -164,7 +164,7 @@ struct IndexTests {
         #expect(SecureFile.read(indexFile) != nil)
         await index.rebuild(documents: [], embedder: fake)
         let data = try #require(SecureFile.read(indexFile))
-        #expect(try JSONDecoder().decode([IndexedChunk].self, from: data).isEmpty)
+        #expect(try JSONDecoder().decode(DocumentIndex.Saved.self, from: data).chunks.isEmpty)
     }
 
     @Test func clearDuringRebuildLeavesTheIndexEmpty() async throws {
@@ -218,15 +218,48 @@ struct IndexTests {
         defer { index.clear() }
         let fake = FakeEmbedder()
         await index.sync(documents: [a], embedder: fake)
-        #expect(fake.calls[0].allSatisfy { $0.hasPrefix(DocumentIndex.embedPrefix) })
-        #expect(index.chunks.allSatisfy { !$0.text.hasPrefix(DocumentIndex.embedPrefix) })
+        #expect(fake.calls[0] == ["passage: alpha text"])
+        #expect(index.chunks.map(\.text) == ["alpha text"])
         _ = await index.retrieve(query: "question", embedder: fake)
-        #expect(fake.calls.last == [DocumentIndex.embedPrefix + "question"])
+        #expect(fake.calls.last == ["query: question"])
+    }
+
+    @Test func indexSavedByAnotherEmbedderIsDiscardedAtLoad() async throws {
+        let index = try freshIndex()
+        defer { index.clear() }
+        await index.sync(documents: [a], embedder: FakeEmbedder())
+        let other = DocumentIndex.Saved(embedder: "other-embedder", chunks: index.chunks)
+        SecureFile.write(try JSONEncoder().encode(other), to: indexFile)
+
+        let reopened = DocumentIndex()
+        for _ in 0..<50 where SecureFile.read(indexFile) != nil {
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        #expect(reopened.isEmpty)
+        #expect(SecureFile.read(indexFile) == nil)
+    }
+
+    @Test func embeddingServerGetsPoolingAndMatchingContextFlags() {
+        let args = Embedder.serverArguments(model: "m.gguf", port: 1234)
+        #expect(args.contains("--embeddings"))
+        for pair in [["--pooling", "mean"], ["--ctx-size", "4096"],
+                     ["--batch-size", "4096"], ["--ubatch-size", "4096"]] {
+            let i = args.firstIndex(of: pair[0])
+            #expect(i != nil && args[i! + 1] == pair[1])
+        }
+    }
+
+    @Test func aWordLongerThanTheChunkSizeIsCut() async throws {
+        let index = try freshIndex()
+        defer { index.clear() }
+        await index.sync(documents: [("long.pdf", String(repeating: "x", count: 2000))], embedder: FakeEmbedder())
+        #expect(index.chunks.count == 4)
+        #expect(index.chunks.allSatisfy { $0.text.count <= 500 })
     }
 
     private func savedSources() throws -> [String] {
         let data = try #require(SecureFile.read(indexFile))
-        return try JSONDecoder().decode([IndexedChunk].self, from: data).map(\.source)
+        return try JSONDecoder().decode(DocumentIndex.Saved.self, from: data).chunks.map(\.source)
     }
 
     @Test func deleteIsOnDiskBeforeRemoveDocumentReturns() async throws {

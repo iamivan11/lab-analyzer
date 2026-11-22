@@ -92,11 +92,9 @@ final class DocumentIndex {
     /// a newly parsed document retries them.
     private(set) var failedSources: Set<String> = []
 
-    /// jina-embeddings-v5-text-small-text-matching is the text-matching
-    /// task model. Its model card examples (vLLM, TEI, llama-server) prefix
-    /// every input with "Document: ", and config_sentence_transformers.json
-    /// sets default_prompt_name = "document". Queries and chunks both get it.
-    static let embedPrefix = "Document: "
+    /// Nemotron-3-Embed-1B is asymmetric: queries and chunks get different prefixes.
+    static let queryPrefix = "query: "
+    static let documentPrefix = "passage: "
 
     /// Source document names currently represented in the index.
     var indexedSources: Set<String> { Set(chunks.map(\.source)) }
@@ -137,9 +135,12 @@ final class DocumentIndex {
         let at = snapshot
         Task {
             await serialized {
-                guard let data = SecureFile.read(self.fileURL),
-                      let loaded = await Self.decode(data),
-                      self.clearCount == at.clearCount else { return }
+                guard let data = SecureFile.read(self.fileURL) else { return }
+                guard let loaded = await Self.decode(data) else {
+                    try? FileManager.default.removeItem(at: self.fileURL)  // stale: the next sync rebuilds it
+                    return
+                }
+                guard self.clearCount == at.clearCount else { return }
                 self.chunks = loaded.filter { !self.isRemoved($0.source, since: at) }
                 // A delete that arrived while loading found no chunks to drop: persist it now.
                 if self.chunks.count != loaded.count { await self.save() }
@@ -147,17 +148,26 @@ final class DocumentIndex {
         }
     }
 
+    /// On-disk form. Vectors only mean something for the embedder that made them.
+    nonisolated struct Saved: Codable {
+        var embedder = Embedder.modelID
+        let chunks: [IndexedChunk]
+    }
+
     // Off the main actor: decoding tens of MB of JSON would freeze the UI.
+    // nil for an unreadable file or one from another embedder.
     @concurrent static func decode(_ data: Data) async -> [IndexedChunk]? {
-        try? JSONDecoder().decode([IndexedChunk].self, from: data)
+        guard let saved = try? JSONDecoder().decode(Saved.self, from: data),
+              saved.embedder == Embedder.modelID else { return nil }
+        return saved.chunks
     }
 
     @concurrent static func encode(_ chunks: [IndexedChunk]) async -> Data? {
-        try? JSONEncoder().encode(chunks)
+        try? JSONEncoder().encode(Saved(chunks: chunks))
     }
 
     /// Rebuild the whole index from every parsed document, embedding chunks
-    /// with the jina model via the Embedder. Retries failed documents too.
+    /// via the Embedder. Retries failed documents too.
     func rebuild(documents: [(name: String, text: String)], embedder: any TextEmbedder) async {
         let at = snapshot
         await serialized {
@@ -225,7 +235,7 @@ final class DocumentIndex {
             let meta = Self.loadMeta(for: doc.name)
             let texts = Self.chunk(doc.text, size: chunkSize, overlap: chunkOverlap)
             let vectors: [[Double]]?
-            do { vectors = try await embedder.embed(texts.map { Self.embedPrefix + $0 }) }
+            do { vectors = try await embedder.embed(texts.map { Self.documentPrefix + $0 }) }
             catch is EmbedderUnavailable { break }  // not this document's fault: stop, mark nothing
             catch { vectors = nil }
             // Cleared or deleted while we awaited: don't bring it back.
@@ -268,14 +278,14 @@ final class DocumentIndex {
         } else {
             // shortcut: encodes on the main actor so the delete is on disk before
             // this returns; deletes are rare, move off-main if it ever shows.
-            if let data = try? JSONEncoder().encode(chunks) { SecureFile.write(data, to: fileURL) }
+            if let data = try? JSONEncoder().encode(Saved(chunks: chunks)) { SecureFile.write(data, to: fileURL) }
         }
     }
 
     /// Most relevant chunks for `query`, best first.
     func retrieve(query: String, embedder: any TextEmbedder) async -> [IndexedChunk] {
         guard !chunks.isEmpty,
-              let q = (try? await embedder.embed([Self.embedPrefix + query]))?.first, !q.isEmpty
+              let q = (try? await embedder.embed([Self.queryPrefix + query]))?.first, !q.isEmpty
         else { return [] }
         let top = EmbeddingService.topK(
             topK, of: chunks.map(\.vector), for: EmbeddingService.normalized(q))
@@ -375,7 +385,11 @@ final class DocumentIndex {
     /// index-rewind version could loop forever on adjacent over-size tokens).
     /// Overlap is carried as a tail of the just-emitted chunk.
     private static func chunk(_ text: String, size: Int, overlap: Int) -> [String] {
-        let words = text.split(whereSeparator: \.isWhitespace).map(String.init)
+        // Words over `size` are cut, so a chunk stays under size + overlap + 1 characters
+        // (far below the embedder's 4096-token input limit).
+        let words = text.split(whereSeparator: \.isWhitespace).flatMap { word in
+            stride(from: 0, to: word.count, by: size).map { String(word.dropFirst($0).prefix(size)) }
+        }
         guard !words.isEmpty else { return [] }
         var chunks: [String] = []
         var current: [String] = []

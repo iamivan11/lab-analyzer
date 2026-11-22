@@ -2,8 +2,8 @@
 //  EmbeddingService.swift
 //  Lab Analyzer
 //
-//  Vector math for retrieval. Embeddings themselves now come from the
-//  jina model via `Embedder`; only the similarity helpers live here.
+//  Vector math for retrieval. Embeddings themselves come from the
+//  model run by `Embedder`; only the similarity helpers live here.
 //
 
 import Accelerate
