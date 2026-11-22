@@ -7,6 +7,15 @@
 
 import XCTest
 
+extension XCUIApplication {
+    /// Point the app at a throwaway data folder so UI tests never read the
+    /// real medical data. Call before `launch()`.
+    func useTempDataDir() {
+        launchEnvironment["LAB_ANALYZER_DATA_DIR"] = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lab-analyzer-ui-\(UUID().uuidString)").path
+    }
+}
+
 final class Lab_AnalyzerUITests: XCTestCase {
 
     override func setUpWithError() throws {
@@ -26,6 +35,7 @@ final class Lab_AnalyzerUITests: XCTestCase {
     func testExample() throws {
         // UI tests must launch the application that they test.
         let app = XCUIApplication()
+        app.useTempDataDir()
         app.launch()
 
         // Use XCTAssert and related functions to verify your tests produce the correct results.
@@ -37,7 +47,9 @@ final class Lab_AnalyzerUITests: XCTestCase {
     func testLaunchPerformance() throws {
         // This measures how long it takes to launch your application.
         measure(metrics: [XCTApplicationLaunchMetric()]) {
-            XCUIApplication().launch()
+            let app = XCUIApplication()
+            app.useTempDataDir()
+            app.launch()
         }
     }
 }

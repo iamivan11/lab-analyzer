@@ -13,6 +13,16 @@ enum AppPaths {
     static let appName = "Lab Analyzer"
 
     static var dataDir: URL {
+        // Tests must never touch the real (medical) data folder: an explicit
+        // override wins, and any XCTest host falls back to a temp folder.
+        let env = ProcessInfo.processInfo.environment
+        if let dir = env["LAB_ANALYZER_DATA_DIR"], !dir.isEmpty {
+            return URL(fileURLWithPath: dir, isDirectory: true)
+        }
+        if env["XCTestConfigurationFilePath"] != nil {
+            return FileManager.default.temporaryDirectory
+                .appendingPathComponent("lab-analyzer-tests", isDirectory: true)
+        }
         let base = FileManager.default.urls(
             for: .applicationSupportDirectory, in: .userDomainMask
         )[0]
