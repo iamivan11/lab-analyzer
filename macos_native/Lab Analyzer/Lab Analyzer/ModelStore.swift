@@ -31,18 +31,24 @@ final class ModelStore {
         refresh()
     }
 
-    /// Primary GGUF locations: current nested layout, then legacy flat file.
-    private func primaryURLs(_ model: ApprovedModel) -> [URL] {
-        [AppPaths.modelFileURL(for: model),
-         AppPaths.modelsDir.appendingPathComponent(model.modelFile)]
+    /// Locations of one model file: current nested layout, then legacy flat.
+    private func urls(_ model: ApprovedModel, _ name: String) -> [URL] {
+        [AppPaths.modelFileURL(for: model, localName: name),
+         AppPaths.modelsDir.appendingPathComponent(name)]
     }
 
-    /// Rescan the models directory for installed primary GGUFs. A file only
-    /// counts when it passes the GGUF magic + size check, so a saved error
-    /// page is not "installed".
+    private func names(_ model: ApprovedModel) -> [String] {
+        [model.modelFile, model.mmprojLocal].compactMap { $0 }
+    }
+
+    /// Rescan the models directory. A model counts as installed only when
+    /// its primary GGUF and (if multimodal) its projector both pass the GGUF
+    /// magic + size check, so a saved error page is not "installed".
     func refresh() {
         installedIDs = Set(ModelCatalog.all
-            .filter { model in primaryURLs(model).contains(where: GGUFFile.isValid) }
+            .filter { model in
+                names(model).allSatisfy { urls(model, $0).contains(where: GGUFFile.isValid) }
+            }
             .map(\.id))
     }
 
@@ -61,8 +67,8 @@ final class ModelStore {
     /// The valid default model can't be deleted — it's the guaranteed
     /// fallback. A corrupt default can be, so it can be fetched again.
     func canDelete(_ model: ApprovedModel) -> Bool {
-        let onDisk = primaryURLs(model).contains {
-            FileManager.default.fileExists(atPath: $0.path)
+        let onDisk = names(model).contains { name in
+            urls(model, name).contains { FileManager.default.fileExists(atPath: $0.path) }
         }
         return onDisk && !(isDefault(model) && isInstalled(model))
     }

@@ -91,6 +91,17 @@ final class LlamaServer {
             throw LlamaError.message(msg)
         }
 
+        // A missing or corrupt projector would crash the server at load.
+        let mmprojURL = model.mmprojLocal.map {
+            AppPaths.modelFileURL(for: model, localName: $0)
+        }
+        if let mmprojURL, !GGUFFile.isValid(mmprojURL) {
+            let msg = "Vision projector is missing or corrupt. "
+                + "Download \(model.displayName) again."
+            status = .failed(msg)
+            throw LlamaError.message(msg)
+        }
+
         let freePort = try Self.findFreePort()
         port = freePort
 
@@ -118,11 +129,8 @@ final class LlamaServer {
             // 512 covers it and is still 1/4 of the default that OOM'd on 27B.
             "--ubatch-size", "512",
         ]
-        if let mmprojLocal = model.mmprojLocal {
-            let mmprojURL = AppPaths.modelFileURL(for: model, localName: mmprojLocal)
-            if FileManager.default.fileExists(atPath: mmprojURL.path) {
-                args.append(contentsOf: ["--mmproj", mmprojURL.path])
-            }
+        if let mmprojURL {
+            args.append(contentsOf: ["--mmproj", mmprojURL.path])
         }
 
         let proc = Process()
