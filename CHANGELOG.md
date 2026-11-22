@@ -19,6 +19,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Reload the model when you change the context size.
 - Offer new models: Qwen3.5-9B Q4_K_M (default, 16 GB Macs), Qwen3.5-9B Q8_0 (24 GB), Qwen3.6-35B-A3B UD-IQ4_XS (32 GB) and MedGemma 1.5 4B. Load a model at launch only when the Mac has its minimum memory.
 - Fall back to the default model when the saved default is no longer offered.
+- Search documents with Nemotron-3-Embed-1B instead of jina-embeddings-v5 (better retrieval, commercial-use license). The app re-indexes your documents once.
 
 ### Fixed
 
