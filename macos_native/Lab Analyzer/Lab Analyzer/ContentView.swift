@@ -3,8 +3,7 @@
 //  Lab Analyzer
 //
 //  Root sidebar shell: a NavigationSplitView listing every Section with
-//  a placeholder detail pane. The placeholders get replaced section by
-//  section as the native rewrite progresses.
+//  its detail view.
 //
 
 import SwiftUI
@@ -95,8 +94,6 @@ struct ContentView: View {
             HealthReportView()
         case .trends:
             TrendsView()
-        default:
-            PlaceholderView(section: section)
         }
     }
 }

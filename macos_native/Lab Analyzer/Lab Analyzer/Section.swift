@@ -10,10 +10,10 @@
 import SwiftUI
 
 enum AppSection: String, CaseIterable, Identifiable {
-    case profile = "My Profile"
+    case profile = "Profile"
     case models = "Models"
-    case documents = "Medical Documents"
-    case chat = "Chat with Documents"
+    case documents = "Documents"
+    case chat = "Chat"
     case healthReport = "Health Report"
     case trends = "Trends"
     case settings = "Settings"
