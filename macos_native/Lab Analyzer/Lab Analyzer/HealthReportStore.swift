@@ -218,7 +218,8 @@ final class HealthReportStore {
                 }
                 try Task.checkCancellation()
                 let reason = try await LLMStream.stream(
-                    system: system, user: plan.user, baseURL: baseURL, maxTokens: plan.output
+                    system: system, user: plan.user, baseURL: baseURL, maxTokens: plan.output,
+                    onReset: { markdown = ""; tokens = 0 }
                 ) { delta in
                     markdown += delta
                     tokens += 1
