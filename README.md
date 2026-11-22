@@ -39,9 +39,11 @@ cd "macos_native/Lab Analyzer"
 xcodebuild -project "Lab Analyzer.xcodeproj" -scheme "Lab Analyzer" -configuration Release build
 ```
 
+To build a release DMG, run `macos_native/scripts/make-dmg.sh`. It builds the runtime if needed, builds the Release app into `build/xcode` and writes `dist/Lab Analyzer <version>.dmg`. Without `DEVELOPER_ID` the app is ad-hoc signed. With `DEVELOPER_ID="Developer ID Application: Name (TEAMID)"` and `NOTARY_PROFILE=<notarytool keychain profile>` the script signs, notarizes and staples the app and the DMG.
+
 ## Install the DMG
 
-The DMG is not signed or notarized. macOS blocks the app after download.
+An ad-hoc signed DMG is not notarized. macOS blocks the app after download.
 
 1. Open the DMG and drag `Lab Analyzer.app` to `/Applications`.
 2. Remove the quarantine attribute:
@@ -71,6 +73,7 @@ The app stores all data in:
 .
 ├── macos_native/
 │   ├── scripts/build-llama-runtime.sh   # builds the static llama-server
+│   ├── scripts/make-dmg.sh              # builds, signs and packs the DMG
 │   └── Lab Analyzer/
 │       ├── Lab Analyzer.xcodeproj
 │       ├── Lab Analyzer/                # app sources (SwiftUI)
