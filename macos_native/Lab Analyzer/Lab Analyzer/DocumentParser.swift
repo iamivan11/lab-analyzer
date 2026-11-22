@@ -164,7 +164,7 @@ enum DocumentParser {
         do {
             let (cleaned, reason) = try await LLMStream.completion(
                 system: sanitizationPrompt, user: raw, baseURL: baseURL,
-                maxTokens: maxOutputTokens)
+                maxTokens: maxOutputTokens, temperature: 0)
             return keepSanitized(cleaned, finishReason: reason, raw: raw) ? cleaned : raw
         } catch let cancel as CancellationError {
             throw cancel
@@ -284,7 +284,7 @@ enum DocumentParser {
                     ["type": "text", "text": extractionPrompt],
                 ],
             ]],
-            maxTokens: maxOutputTokens, stream: false)
+            maxTokens: maxOutputTokens, stream: false, temperature: 0)
 
         var request = URLRequest(url: baseURL.appendingPathComponent("v1/chat/completions"))
         request.httpMethod = "POST"

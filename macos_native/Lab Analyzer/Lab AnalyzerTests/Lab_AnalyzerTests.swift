@@ -55,6 +55,19 @@ struct Lab_AnalyzerTests {
         #expect(!out.reset && out.text == "no tag")
     }
 
+    // Extraction is greedy; chat and reports keep the server's sampling.
+    @Test func temperatureIsPinnedOnlyForExtraction() {
+        let messages: [[String: Any]] = [["role": "user", "content": "hi"]]
+        func body(schema: [String: Any]? = nil, temperature: Double? = nil, stream: Bool = false) -> [String: Any] {
+            LLMStream.requestBody(messages: messages, maxTokens: 8, stream: stream,
+                                  jsonSchema: schema, temperature: temperature)
+        }
+        #expect(body(schema: ["type": "object"])["temperature"] as? Double == 0)
+        #expect(body(temperature: 0)["temperature"] as? Double == 0)  // vision OCR, sanitize
+        #expect(body()["temperature"] == nil)
+        #expect(body(stream: true)["temperature"] == nil)
+    }
+
     // No server needed: a cancelled task must throw, not end quietly.
     @Test func streamThrowsCancellationErrorWhenCancelled() async {
         let task = Task {
@@ -252,6 +265,10 @@ struct Lab_AnalyzerTests {
             #expect(BiomarkerUnits.convert(name: "Creatinine", value: 80, unit: mu + "mol/L") == (80, "umol/L"))
             #expect(BiomarkerUnits.convert(name: "TSH", value: 2, unit: mu + "IU/mL") == (2, "mIU/L"))
         }
+        // The model sometimes spells the prefix out.
+        #expect(BiomarkerUnits.convert(name: "TSH", value: 2, unit: "microIU/mL") == (2, "mIU/L"))
+        #expect(BiomarkerUnits.convert(name: "Creatinine", value: 80, unit: "Micromol/L") == (80, "umol/L"))
+        #expect(BiomarkerUnits.convert(name: "TSH", value: 2, unit: "mIU/mL") == (2, "mIU/mL"))  // milli stays unknown
         #expect(BiomarkerUnits.convert(name: "HbA1c", value: 6.5, unit: "% (NGSP)") == (6.5, "%"))
         #expect(abs(BiomarkerUnits.convert(name: "HbA1c", value: 48, unit: "mmol/mol (IFCC)").0! - 6.5) < 0.05)
     }

@@ -74,12 +74,14 @@ enum BiomarkerUnits {
         name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     }
 
-    /// Lowercase, no spaces, µ (U+00B5) and μ (U+03BC) folded to "u", and a
-    /// trailing qualifier such as "(NGSP)" dropped. Table keys use this form.
+    /// Lowercase, no spaces, µ (U+00B5), μ (U+03BC) and the word "micro" folded
+    /// to "u", and a trailing qualifier such as "(NGSP)" dropped. Table keys use
+    /// this form.
     private static func normUnit(_ unit: String?) -> String {
         (unit ?? "")
             .replacingOccurrences(of: #"(?<=\S)\s*\([^)]*\)\s*$"#, with: "", options: .regularExpression)
             .lowercased().replacingOccurrences(of: "\u{B5}", with: "u").replacingOccurrences(of: "\u{3BC}", with: "u")
+            .replacingOccurrences(of: "micro", with: "u")
             .replacingOccurrences(of: " ", with: "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }

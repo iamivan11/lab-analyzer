@@ -282,7 +282,13 @@ struct ChatView: View {
                 while true {
                     do {
                         try await LLMStream.stream(
-                            messages: apiMessages, baseURL: base, maxTokens: settings.maxTokens
+                            messages: apiMessages, baseURL: base, maxTokens: settings.maxTokens,
+                            onReset: {
+                                // A leaked think block voided what already streamed.
+                                if let idx = chats.messages.firstIndex(where: { $0.id == assistantID }) {
+                                    chats.messages[idx].content = ""
+                                }
+                            }
                         ) { delta in
                             if let idx = chats.messages.firstIndex(where: { $0.id == assistantID }) {
                                 chats.messages[idx].content += delta

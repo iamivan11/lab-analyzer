@@ -56,10 +56,12 @@ enum LLMStream {
     /// Body for every chat and vision call. Qwen3.5/3.6 think by default; thinking
     /// off keeps the whole token budget for the answer. `jsonSchema`, when
     /// given, is enforced server-side (strict response_format) and sends no
-    /// presence penalty, which would punish the repeated JSON keys.
+    /// presence penalty, which would punish the repeated JSON keys. Extraction
+    /// must be repeatable: `temperature` pins sampling (0 = greedy) and a
+    /// `jsonSchema` implies 0; nil keeps the server default (chat, reports).
     static func requestBody(
         messages: [[String: Any]], maxTokens: Int, stream: Bool,
-        jsonSchema: [String: Any]? = nil
+        jsonSchema: [String: Any]? = nil, temperature: Double? = nil
     ) -> [String: Any] {
         var body: [String: Any] = [
             "model": "local",
@@ -68,6 +70,9 @@ enum LLMStream {
             "max_tokens": maxTokens,
             "chat_template_kwargs": ["enable_thinking": false],
         ]
+        if let temperature = temperature ?? (jsonSchema == nil ? nil : 0) {
+            body["temperature"] = temperature
+        }
         if let jsonSchema {
             body["presence_penalty"] = 0
             body["response_format"] = [
@@ -204,14 +209,15 @@ enum LLMStream {
     /// cleanly, "length" = truncated at `maxTokens`).
     static func completion(
         system: String, user: String, baseURL: URL,
-        maxTokens: Int, jsonSchema: [String: Any]? = nil, timeout: TimeInterval = 600
+        maxTokens: Int, jsonSchema: [String: Any]? = nil, timeout: TimeInterval = 600,
+        temperature: Double? = nil
     ) async throws -> (content: String, finishReason: String?) {
         let body = requestBody(
             messages: [
                 ["role": "system", "content": system],
                 ["role": "user", "content": user],
             ],
-            maxTokens: maxTokens, stream: false, jsonSchema: jsonSchema)
+            maxTokens: maxTokens, stream: false, jsonSchema: jsonSchema, temperature: temperature)
         var request = URLRequest(url: baseURL.appendingPathComponent("v1/chat/completions"))
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
