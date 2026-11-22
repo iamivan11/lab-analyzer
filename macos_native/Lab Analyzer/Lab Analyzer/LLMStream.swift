@@ -53,6 +53,31 @@ enum LLMStream {
         }
     }
 
+    /// Body for the text chat calls. Qwen3.5/3.6 think by default; thinking
+    /// off keeps the whole token budget for the answer. `jsonSchema`, when
+    /// given, is enforced server-side (strict response_format) and sends no
+    /// presence penalty, which would punish the repeated JSON keys.
+    static func requestBody(
+        messages: [[String: Any]], maxTokens: Int, stream: Bool,
+        jsonSchema: [String: Any]? = nil
+    ) -> [String: Any] {
+        var body: [String: Any] = [
+            "model": "local",
+            "messages": messages,
+            "stream": stream,
+            "max_tokens": maxTokens,
+            "chat_template_kwargs": ["enable_thinking": false],
+        ]
+        if let jsonSchema {
+            body["presence_penalty"] = 0
+            body["response_format"] = [
+                "type": "json_schema",
+                "json_schema": ["name": "schema", "schema": jsonSchema, "strict": true],
+            ]
+        }
+        return body
+    }
+
     /// Stream content deltas for a raw message array into `onDelta`; returns
     /// the server's `finish_reason` ("stop", "length", ...) so callers can
     /// detect truncation. Throws `CancellationError` when the task is
@@ -64,13 +89,7 @@ enum LLMStream {
         onDelta: (String) -> Void
     ) async throws -> String? {
         do {
-            let body: [String: Any] = [
-                "model": "local",
-                "messages": messages,
-                "stream": true,
-                "max_tokens": maxTokens,
-                "chat_template_kwargs": ["enable_thinking": false],
-            ]
+            let body = requestBody(messages: messages, maxTokens: maxTokens, stream: true)
             var request = URLRequest(
                 url: baseURL.appendingPathComponent("v1/chat/completions"))
             request.httpMethod = "POST"
@@ -156,22 +175,12 @@ enum LLMStream {
         system: String, user: String, baseURL: URL,
         maxTokens: Int, jsonSchema: [String: Any]? = nil, timeout: TimeInterval = 600
     ) async throws -> (content: String, finishReason: String?) {
-        var body: [String: Any] = [
-            "model": "local",
-            "messages": [
+        let body = requestBody(
+            messages: [
                 ["role": "system", "content": system],
                 ["role": "user", "content": user],
             ],
-            "stream": false,
-            "max_tokens": maxTokens,
-            "chat_template_kwargs": ["enable_thinking": false],
-        ]
-        if let jsonSchema {
-            body["response_format"] = [
-                "type": "json_schema",
-                "json_schema": ["name": "schema", "schema": jsonSchema, "strict": true],
-            ]
-        }
+            maxTokens: maxTokens, stream: false, jsonSchema: jsonSchema)
         var request = URLRequest(url: baseURL.appendingPathComponent("v1/chat/completions"))
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")

@@ -38,13 +38,14 @@ final class ModelDownloader {
         progressByID[model.id] != nil
     }
 
-    /// Files (HuggingFace name, local name) still missing on disk.
-    private func missingFiles(_ model: ApprovedModel) -> [(hf: String, local: String)] {
-        var files: [(String, String)] = [(model.modelFile, model.modelFile)]
+    /// Files (repo, HuggingFace name, local name) still missing on disk.
+    private func missingFiles(_ model: ApprovedModel) -> [(repo: String, hf: String, local: String)] {
+        var files: [(repo: String, hf: String, local: String)] =
+            [(model.repoId, model.modelFile, model.modelFile)]
         if let mmproj = model.mmprojFile, let local = model.mmprojLocal {
-            files.append((mmproj, local))
+            files.append((model.mmprojRepoId ?? model.repoId, mmproj, local))
         }
-        return files.filter { _, local in
+        return files.filter { _, _, local in
             !GGUFFile.isValid(AppPaths.modelFileURL(for: model, localName: local))
         }
     }
@@ -69,7 +70,7 @@ final class ModelDownloader {
         var observations: [NSKeyValueObservation] = []
 
         for file in files {
-            guard let url = huggingFaceURL(repo: model.repoId, filename: file.hf) else {
+            guard let url = huggingFaceURL(repo: file.repo, filename: file.hf) else {
                 continue
             }
             let dest = AppPaths.modelFileURL(for: model, localName: file.local)

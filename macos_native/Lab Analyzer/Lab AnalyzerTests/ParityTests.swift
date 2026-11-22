@@ -13,7 +13,7 @@ import Testing
 @MainActor
 struct ParityTests {
     private let vision = ModelCatalog.systemModelID  // qwen35_9b_vision, multimodal
-    private let text = "gpt_oss_20b"  // text-only
+    private let text = "text_only_model"  // not in the catalog; stands for a text-only model
 
     @Test func autoLoadsOnlyAnInstalledDefaultWhenUnlockedOnboardedAndIdle() {
         func pick(
@@ -37,10 +37,10 @@ struct ParityTests {
                 defaultID: id, installed: [id], loadedID: nil, locked: false,
                 onboarded: true, memoryBytes: gigabytes << 30)?.id
         }
-        let big = "qwen36_35b_a3b_vision"  // 23.0 GB download
+        let big = "qwen36_35b_a3b_vision"  // 18.3 GB download
         #expect(pick(vision, gigabytes: 16) == vision)  // 6.6 GB <= 12 GB
         #expect(pick(vision, gigabytes: 8) == nil)  // 6.6 GB > 6 GB
-        #expect(pick(big, gigabytes: 32) == big)  // 23.0 GB <= 24 GB
+        #expect(pick(big, gigabytes: 32) == big)  // 18.3 GB <= 24 GB
         #expect(pick(big, gigabytes: 16) == nil)
     }
 
@@ -48,16 +48,16 @@ struct ParityTests {
         func pick(loaded: String?, installed: Set<String>) -> String? {
             ModelStore.parseModel(loadedID: loaded, defaultID: vision, installed: installed)?.id
         }
-        #expect(pick(loaded: "medgemma_4b_it", installed: []) == "medgemma_4b_it")  // vision stays
+        #expect(pick(loaded: "medgemma_15_4b_it", installed: []) == "medgemma_15_4b_it")  // vision stays
         #expect(pick(loaded: text, installed: [vision]) == vision)  // text swaps to default
         #expect(pick(loaded: nil, installed: [vision]) == vision)
         #expect(pick(loaded: text, installed: [text]) == nil)  // no vision model: refuse
         // Default is vision but missing: first installed vision model, in catalog order.
-        #expect(pick(loaded: nil, installed: ["medgemma_4b_it", "qwen36_35b_a3b_vision"])
+        #expect(pick(loaded: nil, installed: ["medgemma_15_4b_it", "qwen36_35b_a3b_vision"])
                 == "qwen36_35b_a3b_vision")
         // Text-only default is never chosen to parse.
         #expect(ModelStore.parseModel(
-            loadedID: nil, defaultID: text, installed: [text, "medgemma_4b_it"])?.id == "medgemma_4b_it")
+            loadedID: nil, defaultID: text, installed: [text, "medgemma_15_4b_it"])?.id == "medgemma_15_4b_it")
         #expect(ModelStore.parseModel(loadedID: nil, defaultID: text, installed: [text]) == nil)
     }
 

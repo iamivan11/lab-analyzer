@@ -20,6 +20,8 @@ struct ApprovedModel: Identifiable, Hashable {
     /// Local filename for the projector (renamed on download to avoid
     /// collisions, since several repos ship an `mmproj-F16.gguf`).
     let mmprojLocal: String?
+    /// HuggingFace repo of the projector when it is not `repoId`.
+    var mmprojRepoId: String? = nil
     let downloadSizeBytes: Int64
     /// The model's native maximum context length (from its GGUF metadata).
     /// Used as the default context to load with, matching the Python app.
@@ -36,46 +38,51 @@ struct ApprovedModel: Identifiable, Hashable {
 }
 
 enum ModelCatalog {
-    /// Order preserved from APPROVED_MODELS.
+    /// Order preserved from APPROVED_MODELS. Sizes: model + projector, from the
+    /// HuggingFace API. `displayName` is the on-disk folder, so it must be unique.
     static let all: [ApprovedModel] = [
+        // 16 GB Macs (default).
         ApprovedModel(
             id: "qwen35_9b_vision",
             displayName: "Qwen3.5-9B",
             repoId: "unsloth/Qwen3.5-9B-GGUF",
             modelFile: "Qwen3.5-9B-Q4_K_M.gguf",
-            mmprojFile: "mmproj-BF16.gguf",
-            mmprojLocal: "mmproj-Qwen3.5-9B-BF16.gguf",
-            downloadSizeBytes: 6_602_227_488,
+            mmprojFile: "mmproj-F16.gguf",
+            mmprojLocal: "mmproj-Qwen3.5-9B-F16.gguf",
+            downloadSizeBytes: 6_598_688_544,
             contextLength: 262_144
         ),
+        // 24 GB Macs.
+        ApprovedModel(
+            id: "qwen35_9b_q8_vision",
+            displayName: "Qwen3.5-9B Q8_0",
+            repoId: "unsloth/Qwen3.5-9B-GGUF",
+            modelFile: "Qwen3.5-9B-Q8_0.gguf",
+            mmprojFile: "mmproj-F16.gguf",
+            mmprojLocal: "mmproj-Qwen3.5-9B-F16.gguf",
+            downloadSizeBytes: 10_445_668_128,
+            contextLength: 262_144
+        ),
+        // 32 GB Macs. The projector comes from ggml-org's repo.
         ApprovedModel(
             id: "qwen36_35b_a3b_vision",
             displayName: "Qwen3.6-35B-A3B",
             repoId: "unsloth/Qwen3.6-35B-A3B-GGUF",
-            modelFile: "Qwen3.6-35B-A3B-UD-Q4_K_M.gguf",
-            mmprojFile: "mmproj-F16.gguf",
-            mmprojLocal: "mmproj-Qwen3.6-35B-A3B-F16.gguf",
-            downloadSizeBytes: 23_033_528_992,
+            modelFile: "Qwen3.6-35B-A3B-UD-IQ4_XS.gguf",
+            mmprojFile: "mmproj-Qwen3.6-35B-A3B-Q8_0.gguf",
+            mmprojLocal: "mmproj-Qwen3.6-35B-A3B-Q8_0.gguf",
+            mmprojRepoId: "ggml-org/Qwen3.6-35B-A3B-GGUF",
+            downloadSizeBytes: 18_344_704_096,
             contextLength: 262_144
         ),
         ApprovedModel(
-            id: "gpt_oss_20b",
-            displayName: "GPT-OSS-20B",
-            repoId: "unsloth/gpt-oss-20b-GGUF",
-            modelFile: "gpt-oss-20b-Q4_K_M.gguf",
-            mmprojFile: nil,
-            mmprojLocal: nil,
-            downloadSizeBytes: 11_624_759_488,
-            contextLength: 131_072
-        ),
-        ApprovedModel(
-            id: "medgemma_4b_it",
-            displayName: "MedGemma-4B-IT",
-            repoId: "unsloth/medgemma-4b-it-GGUF",
-            modelFile: "medgemma-4b-it-Q4_K_M.gguf",
+            id: "medgemma_15_4b_it",
+            displayName: "MedGemma-1.5-4B",
+            repoId: "unsloth/medgemma-1.5-4b-it-GGUF",
+            modelFile: "medgemma-1.5-4b-it-Q4_K_M.gguf",
             mmprojFile: "mmproj-F16.gguf",
-            mmprojLocal: "mmproj-MedGemma-4B-IT-F16.gguf",
-            downloadSizeBytes: 2_490_000_000,
+            mmprojLocal: "mmproj-MedGemma-1.5-4B-F16.gguf",
+            downloadSizeBytes: 3_341_147_200,
             contextLength: 131_072
         ),
     ]
@@ -83,9 +90,8 @@ enum ModelCatalog {
     static let systemModelID = "qwen35_9b_vision"
 
     /// Models the user may pick as the chat default. Narrower than the
-    /// full multimodal set — only the two Qwen vision models, matching
-    /// DEFAULT_MODEL_CHOICE_IDS.
-    static let defaultChoiceIDs = ["qwen35_9b_vision", "qwen36_35b_a3b_vision"]
+    /// full multimodal set — only the Qwen vision models.
+    static let defaultChoiceIDs = ["qwen35_9b_vision", "qwen35_9b_q8_vision", "qwen36_35b_a3b_vision"]
 
     static func model(id: String) -> ApprovedModel? {
         all.first { $0.id == id }

@@ -2,7 +2,8 @@
 //  DownloadTests.swift
 //  Lab AnalyzerTests
 //
-//  GGUF download validation, installed-check, and Embedder single-flight.
+//  GGUF download validation, installed-check, model catalog, chat request
+//  body, and Embedder single-flight.
 //  No network: downloads go through a URLProtocol stub.
 //
 
@@ -267,7 +268,7 @@ struct DownloadTests {
     // One file of a multi-file model fails: the sibling stops but keeps its partial download.
     @Test @MainActor func siblingFailureKeepsTheOtherFilesResumeData() async throws {
         try #require(!AppPaths.dataDir.path.contains("Application Support"))
-        let model = try #require(ModelCatalog.model(id: "medgemma_4b_it"))
+        let model = try #require(ModelCatalog.model(id: "medgemma_15_4b_it"))
         try #require(!FileManager.default.fileExists(atPath: AppPaths.modelDir(for: model).path))
         let primary = AppPaths.modelFileURL(for: model)
         defer {
@@ -297,7 +298,7 @@ struct DownloadTests {
 
     @Test @MainActor func cancelAndDeleteClearResumeData() throws {
         try #require(!AppPaths.dataDir.path.contains("Application Support"))
-        let model = try #require(ModelCatalog.model(id: "gpt_oss_20b"))  // not the default
+        let model = try #require(ModelCatalog.model(id: "medgemma_15_4b_it"))  // not the default
         let file = AppPaths.modelFileURL(for: model)
         try #require(!FileManager.default.fileExists(atPath: AppPaths.modelDir(for: model).path))
         defer { try? FileManager.default.removeItem(at: AppPaths.modelDir(for: model)) }
@@ -421,7 +422,7 @@ struct DownloadTests {
     @Test func multimodalNeedsBothFilesValid() throws {
         try #require(!AppPaths.dataDir.path.contains("Application Support"))
         let store = ModelStore()
-        let model = try #require(ModelCatalog.model(id: "medgemma_4b_it"))
+        let model = try #require(ModelCatalog.model(id: "medgemma_15_4b_it"))
         let primary = AppPaths.modelFileURL(for: model)
         let mmproj = AppPaths.modelFileURL(for: model, localName: model.mmprojLocal!)
         try #require(!FileManager.default.fileExists(atPath: primary.path))
@@ -445,7 +446,7 @@ struct DownloadTests {
     // abort the new download.
     @Test @MainActor func staleCancelCallbackDoesNotAbortNewDownload() async throws {
         try #require(!AppPaths.dataDir.path.contains("Application Support"))
-        let model = try #require(ModelCatalog.model(id: "gpt_oss_20b"))  // text-only: one file
+        let model = try #require(ModelCatalog.model(id: "medgemma_15_4b_it"))
         try #require(!FileManager.default.fileExists(atPath: AppPaths.modelFileURL(for: model).path))
         defer { try? FileManager.default.removeItem(at: AppPaths.modelDir(for: model)) }
         let store = ModelStore()
@@ -455,10 +456,10 @@ struct DownloadTests {
         StubProtocol.requests = 0
         StubProtocol.hang = true
         downloader.start(model, store: store)
-        for _ in 0..<100 where StubProtocol.requests == 0 {
+        for _ in 0..<100 where StubProtocol.requests < model.fileURLs.count {
             try await Task.sleep(nanoseconds: 20_000_000)
         }
-        #expect(StubProtocol.requests == 1)
+        #expect(StubProtocol.requests == model.fileURLs.count)  // model + projector
         downloader.cancel(model)
 
         StubProtocol.response = (200, ["Content-Length": "\(body.count)"], body)
@@ -471,6 +472,62 @@ struct DownloadTests {
         #expect(!downloader.isDownloading(model))
         #expect(store.isInstalled(model))
         #expect(downloader.errorByID[model.id] == nil)
+    }
+
+    // The 35B projector lives in ggml-org's repo, not the model's.
+    @Test @MainActor func projectorDownloadsFromItsOwnRepo() async throws {
+        try #require(!AppPaths.dataDir.path.contains("Application Support"))
+        let model = try #require(ModelCatalog.model(id: "qwen36_35b_a3b_vision"))
+        try #require(!FileManager.default.fileExists(atPath: AppPaths.modelDir(for: model).path))
+        defer { try? FileManager.default.removeItem(at: AppPaths.modelDir(for: model)) }
+        let body = gguf(GGUFFile.minBytes)
+        StubProtocol.resetLog()
+        StubProtocol.delay = 0
+        StubProtocol.route = { _ in .reply(200, ["Content-Length": "\(body.count)"], body) }
+        defer { StubProtocol.route = nil }
+        let store = ModelStore()
+        let downloader = ModelDownloader(session: stubSession)
+        downloader.start(model, store: store)
+        for _ in 0..<250 where downloader.isDownloading(model) {
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        let urls = StubProtocol.requestLog.compactMap { $0.url?.absoluteString }
+        #expect(urls.contains {
+            $0.contains("/unsloth/Qwen3.6-35B-A3B-GGUF/resolve/main/Qwen3.6-35B-A3B-UD-IQ4_XS.gguf")
+        })
+        #expect(urls.contains {
+            $0.contains("/ggml-org/Qwen3.6-35B-A3B-GGUF/resolve/main/mmproj-Qwen3.6-35B-A3B-Q8_0.gguf")
+        })
+        #expect(store.isInstalled(model))
+    }
+
+    @Test func catalogInvariants() {
+        let all = ModelCatalog.all
+        #expect(Set(all.map(\.id)).count == all.count)
+        #expect(Set(all.map(\.displayName)).count == all.count)  // the folder name on disk
+        #expect(all.filter { $0.id == ModelCatalog.systemModelID }.count == 1)  // the one default
+        #expect(ModelCatalog.defaultChoiceIDs.allSatisfy { ModelCatalog.model(id: $0) != nil })
+        for m in all {
+            #expect(m.downloadSizeBytes > 0 && m.contextLength > 0, "\(m.id)")
+            // Projector name and local name go together; a foreign repo needs a projector.
+            #expect((m.mmprojFile == nil) == (m.mmprojLocal == nil), "\(m.id)")
+            #expect(m.mmprojRepoId == nil || m.isMultimodal, "\(m.id)")
+        }
+    }
+
+    @Test func chatRequestBodiesTurnThinkingOff() {
+        let messages: [[String: Any]] = [["role": "user", "content": "hi"]]
+        for stream in [true, false] {
+            let body = LLMStream.requestBody(messages: messages, maxTokens: 8, stream: stream)
+            #expect((body["chat_template_kwargs"] as? [String: Bool]) == ["enable_thinking": false])
+            #expect(body["stream"] as? Bool == stream)
+            #expect(body["presence_penalty"] == nil && body["response_format"] == nil)
+        }
+        let json = LLMStream.requestBody(
+            messages: messages, maxTokens: 8, stream: false, jsonSchema: ["type": "object"])
+        #expect((json["chat_template_kwargs"] as? [String: Bool]) == ["enable_thinking": false])
+        #expect(json["presence_penalty"] as? Int == 0)
+        #expect(json["response_format"] != nil)
     }
 
     @Test @MainActor func ensureReadyRetriesAfterAFailedStartUp() async throws {
