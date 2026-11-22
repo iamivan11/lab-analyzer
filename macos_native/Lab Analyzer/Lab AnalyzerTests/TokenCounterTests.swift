@@ -82,4 +82,60 @@ struct TokenCounterTests {
         let cut = ChatService.chunks(of: [String(repeating: "7", count: 40)], maxTokens: 20, tokens: perDigit)
         #expect(cut == [[String(repeating: "7", count: 20)]])
     }
+
+    @Test func cacheEvictsColdTextsButKeepsHotOnes() async {
+        let calls = Calls()
+        // maxChars 10, 6-char texts: the cache rotates on every second insert.
+        let counter = TokenCounter(baseURL: URL(string: "http://127.0.0.1:1")!, maxChars: 10) { text in
+            calls.add(text)
+            return 1
+        }
+        for text in ["aaaaaa", "bbbbbb", "aaaaaa", "cccccc", "aaaaaa", "bbbbbb"] {
+            _ = await counter.measure([text])
+        }
+        // "aaaaaa" stays hot throughout; only the cold "bbbbbb" is fetched twice.
+        #expect(calls.all == ["aaaaaa", "bbbbbb", "cccccc", "bbbbbb"])
+    }
+
+    // Fake server: the summarizer prompt costs 100 tokens, its wrapper 50, any other text its length.
+    private func summarizerCounter() -> TokenCounter {
+        TokenCounter(baseURL: URL(string: "http://127.0.0.1:1")!) { text in
+            if text.hasPrefix("You are a conversation summarizer") { return 100 }
+            if text.hasPrefix("Summarize this conversation") { return 50 }
+            return text.count
+        }
+    }
+
+    // room = ctx - 2 x summary - safety - template - prompt(100) - wrapper(50)
+    private func ctx(room: Int) -> Int {
+        2 * ChatService.summaryMaxTokens + ChatService.safetyTokens + ChatService.templateTokens + 150 + room
+    }
+
+    @Test func summarizerRoomLeavesSpaceForPromptWrapperAndJoiningNewlines() async {
+        let counter = summarizerCounter()
+        // Room 300. Two 148-token lines plus 2 newlines = 298 fit; ignoring the 150
+        // of prompt overhead (room 450) all three would have fit one chunk.
+        let fit = Array(repeating: String(repeating: "x", count: 148), count: 3)
+        let a = await ChatService.summarizerChunks(fit, contextSize: ctx(room: 300), counter: counter)
+        #expect(a.map(\.count) == [2, 1])
+        // Two 150-token lines are 300 without newlines but 302 with them.
+        let tight = Array(repeating: String(repeating: "x", count: 150), count: 3)
+        let b = await ChatService.summarizerChunks(tight, contextSize: ctx(room: 300), counter: counter)
+        #expect(b.map(\.count) == [1, 1, 1])
+    }
+
+    @Test func overlongLineIsMeasuredAgainAfterTheCutAndCutAgain() async {
+        // Dense head: each "9" costs 2 tokens, other chars 1. Room 256 (floor at ctx 0).
+        let counter = TokenCounter(baseURL: URL(string: "http://127.0.0.1:1")!) { text in
+            text.count + text.filter { $0 == "9" }.count
+        }
+        let line = String(repeating: "9", count: 150) + String(repeating: "1", count: 450)
+        // One proportional cut leaves 204 chars (150 nines + 54 ones) = 354 tokens.
+        let once = String(line.prefix(line.count * 256 / 751))
+        #expect(once.count + once.filter { $0 == "9" }.count > 256)
+        let chunks = await ChatService.summarizerChunks([line], contextSize: 0, counter: counter)
+        let kept = try! #require(chunks.first?.first)
+        #expect(chunks.count == 1)
+        #expect(kept.count + kept.filter { $0 == "9" }.count + 1 <= 256)
+    }
 }

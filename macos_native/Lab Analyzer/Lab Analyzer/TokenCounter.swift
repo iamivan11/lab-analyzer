@@ -30,12 +30,18 @@ final class TokenCounter {
 
     let baseURL: URL
     private let fetch: Fetch
+    // Two generations (LRU-ish): a hit in `old` is promoted to `cache`; when
+    // `cache` outgrows `maxChars` it becomes `old` and the previous `old` goes.
+    // Memory is bounded at ~2 x maxChars of keys; a text in use never drops.
     private var cache: [String: Int] = [:]
-    private static let maxEntries = 1024
+    private var old: [String: Int] = [:]
+    private var cacheChars = 0
+    private let maxChars: Int
 
     /// `fetch` is injectable for tests; the default asks the server.
-    init(baseURL: URL, fetch: Fetch? = nil) {
+    init(baseURL: URL, maxChars: Int = 4_000_000, fetch: Fetch? = nil) {
         self.baseURL = baseURL
+        self.maxChars = maxChars
         self.fetch = fetch ?? { try await Self.tokenize($0, baseURL: baseURL) }
     }
 
@@ -47,19 +53,33 @@ final class TokenCounter {
         var table: [String: Int] = [:]
         var missing: [String] = []
         for text in Set(texts) where !text.isEmpty {
-            if let n = cache[text] { table[text] = n } else { missing.append(text) }
+            if let n = cache[text] ?? old[text] {
+                table[text] = n
+                remember(text, n)
+            } else {
+                missing.append(text)
+            }
         }
+        var failed = 0
         let fetch = self.fetch
         await withTaskGroup(of: (String, Int?).self) { group in
             for text in missing { group.addTask { (text, try? await fetch(text)) } }
             for await (text, n) in group {
-                guard let n else { continue }
+                guard let n else { failed += 1; continue }
                 table[text] = n
-                cache[text] = n
+                remember(text, n)
             }
         }
-        if cache.count > Self.maxEntries { cache.removeAll() }  // coarse bound on memory
+        if failed > 0 {
+            AppLog.log("TOKENS", "/tokenize failed for \(failed) of \(missing.count) texts; using estimate")
+        }
         return { table[$0] ?? ChatService.estTokens($0) }
+    }
+
+    private func remember(_ text: String, _ n: Int) {
+        guard cache.updateValue(n, forKey: text) == nil else { return }
+        cacheChars += text.utf8.count
+        if cacheChars > maxChars { old = cache; cache = [:]; cacheChars = 0 }
     }
 
     /// Token count of `text` as the server will see it (default `parse_special`).

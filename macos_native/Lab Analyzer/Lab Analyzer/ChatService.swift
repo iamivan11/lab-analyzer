@@ -49,8 +49,10 @@ struct ChatService {
     user preferences, and conclusions reached.
     """
 
-    private static let summaryMaxTokens = 1024
-    private static let safetyTokens = 512
+    static let summaryMaxTokens = 1024
+    static let safetyTokens = 512
+    /// Chat-template tokens around one request (role markers, BOS, generation prompt).
+    static let templateTokens = 32
     /// Share of the context window the retrieved document excerpts may take.
     private static let ragShare = 0.33
 
@@ -138,21 +140,48 @@ struct ChatService {
         return result
     }
 
+    /// The summarizer's user message: optional prior summary, then the turns.
+    private static func summaryUser(prior summary: String, chunk: [String]) -> String {
+        let prior = summary.isEmpty ? "" : "Summary of earlier turns:\n\(summary)\n\nLater turns:\n"
+        return "Summarize this conversation:\n\n" + prior + chunk.joined(separator: "\n")
+    }
+
+    /// Chunks of `lines` sized to what is left of the window after the prior
+    /// summary, the new summary, the prompt wrapper, the template and a margin.
+    static func summarizerChunks(
+        _ lines: [String], contextSize: Int, counter: TokenCounter
+    ) async -> [[String]] {
+        let wrapper = summaryUser(prior: "-", chunk: [])
+        var tokens = await counter.measure(lines + [summarizerPrompt, wrapper])
+        let room = max(256, contextSize - 2 * summaryMaxTokens - safetyTokens - templateTokens
+                       - tokens(summarizerPrompt) - tokens(wrapper))
+        // +1 per line: the "\n" that joins it to the next.
+        var cost: (String) -> Int = { tokens($0) + 1 }
+        // A cut prefix is not uniformly dense, so re-measure and cut again (bounded).
+        var lines = lines
+        for _ in 0..<4 where lines.contains(where: { cost($0) > room }) {
+            lines = lines.map { line in
+                let c = cost(line)
+                return c > room ? String(line.prefix(line.count * room / c)) : line
+            }
+            tokens = await counter.measure(lines)
+            cost = { tokens($0) + 1 }
+        }
+        return chunks(of: lines, maxTokens: room, tokens: cost)
+    }
+
     /// Fold `messages` into `summary`, oldest first, in chunks that fit the
     /// context window. nil if any summarizer call fails.
     private static func foldSummary(
         _ summary: String, messages: ArraySlice<ChatMessage>, contextSize: Int, baseURL: URL
     ) async -> String? {
         var summary = summary
-        // Window minus the prior summary, the new summary and the safety margin.
-        let room = max(256, contextSize - 2 * summaryMaxTokens - safetyTokens)
         let lines = messages.map { "\($0.role == .user ? "USER" : "ASSISTANT"): \($0.content)" }
-        let tokens = await TokenCounter.for(baseURL).measure(lines)
-        for chunk in chunks(of: lines, maxTokens: room, tokens: tokens) {
-            let prior = summary.isEmpty ? "" : "Summary of earlier turns:\n\(summary)\n\nLater turns:\n"
+        for chunk in await summarizerChunks(
+            lines, contextSize: contextSize, counter: TokenCounter.for(baseURL)) {
             guard let next = try? await LLMStream.complete(
                 system: summarizerPrompt,
-                user: "Summarize this conversation:\n\n" + prior + chunk.joined(separator: "\n"),
+                user: summaryUser(prior: summary, chunk: chunk),
                 baseURL: baseURL, maxTokens: summaryMaxTokens),
                 !next.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             else { return nil }
