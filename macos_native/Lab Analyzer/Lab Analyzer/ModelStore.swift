@@ -19,7 +19,9 @@ final class ModelStore {
     /// iteration B).
     private(set) var loadedID: String?
     /// ID of the chat default (persisted; falls back to the system model).
-    var defaultID: String
+    var defaultID: String {
+        didSet { UserDefaults.standard.set(defaultID, forKey: defaultsKey) }
+    }
 
     private let defaultsKey = "default_model_id"
 
@@ -62,7 +64,6 @@ final class ModelStore {
 
     func setDefault(_ model: ApprovedModel) {
         defaultID = model.id
-        UserDefaults.standard.set(model.id, forKey: defaultsKey)
     }
 
     /// Reflects which model the running llama-server holds (nil = none).
