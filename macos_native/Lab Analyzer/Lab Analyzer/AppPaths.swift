@@ -43,20 +43,18 @@ enum AppPaths {
         dataDir.appendingPathComponent("documents", isDirectory: true)
     }
 
-    /// Raw parsed markdown, one file per document: parsing_output/<stem>.md
+    /// Raw parsed markdown, one file per document: parsing_output/<file name>.md
     static var parsingOutputDir: URL {
         dataDir.appendingPathComponent("parsing_output", isDirectory: true)
     }
 
     static func parsedMarkdownURL(forDocument name: String) -> URL {
-        let stem = (name as NSString).deletingPathExtension
-        return parsingOutputDir.appendingPathComponent("\(stem).md")
+        parsingOutputDir.appendingPathComponent("\(name).md")
     }
 
     /// Sidecar with the document's report metadata (date, type).
     static func parsedMetaURL(forDocument name: String) -> URL {
-        let stem = (name as NSString).deletingPathExtension
-        return parsingOutputDir.appendingPathComponent("\(stem).meta.json")
+        parsingOutputDir.appendingPathComponent("\(name).meta.json")
     }
 
     /// Directory that holds a given approved model's files:

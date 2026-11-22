@@ -238,9 +238,10 @@ struct DocumentsView: View {
 }
 
 #Preview {
+    let documents = DocumentStore()
     DocumentsView()
-        .environment(DocumentStore())
-        .environment(ParseController())
+        .environment(documents)
+        .environment(ParseController(documents: documents))
         .environment(LlamaServer())
         .environment(LLMGate())
         .environment(BiomarkerStore())

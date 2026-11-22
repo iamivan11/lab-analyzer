@@ -15,17 +15,20 @@ import Testing
 struct ParsedDocsTests {
     private let markdown = "# Report\nHemoglobin 14 g/dL"
 
-    private func importDoc(into store: DocumentStore) throws -> DocumentFile {
-        let src = FileManager.default.temporaryDirectory
-            .appendingPathComponent("pd-\(UUID().uuidString).pdf")
+    private func importDoc(
+        into store: DocumentStore, named name: String = "pd-\(UUID().uuidString).pdf"
+    ) throws -> DocumentFile {
+        let src = FileManager.default.temporaryDirectory.appendingPathComponent(name)
         try Data("x".utf8).write(to: src)
         defer { try? FileManager.default.removeItem(at: src) }
         return try #require(store.importFiles([src]).first)
     }
 
-    private func parse(_ file: DocumentFile, into store: DocumentStore) async throws {
+    private func parse(
+        _ file: DocumentFile, into store: DocumentStore, text: String? = nil
+    ) async throws {
         let parser = ParseController(documents: store)
-        let text = markdown
+        let text = text ?? markdown
         parser.parseOverride = { _, _ in (text, ("2024-01-01", "Blood")) }
         parser.enqueue([file], baseURL: URL(string: "http://127.0.0.1:1")!, gate: LLMGate())
         for _ in 0..<250 where parser.isBusy { try await Task.sleep(nanoseconds: 20_000_000) }
@@ -112,5 +115,43 @@ struct ParsedDocsTests {
 
         #expect(store.parsedDocuments.map(\.name) == [second.name])
         #expect(reads == before)
+    }
+
+    @Test func sameStemDocsParseAndDeleteIndependently() async throws {
+        let store = DocumentStore()
+        defer { store.deleteAll() }
+        let stem = "pd-\(UUID().uuidString)"
+        let pdf = try importDoc(into: store, named: "\(stem).pdf")
+        let png = try importDoc(into: store, named: "\(stem).png")
+
+        try await parse(pdf, into: store, text: "pdf text")
+        try await parse(png, into: store, text: "png text")
+
+        #expect(Dictionary(uniqueKeysWithValues: store.parsedDocuments.map { ($0.name, $0.text) })
+                == [pdf.name: "pdf text", png.name: "png text"])
+
+        store.delete(pdf)
+
+        #expect(store.parsedDocuments.map(\.name) == [png.name])
+        #expect(!FileManager.default.fileExists(atPath: AppPaths.parsedMarkdownURL(forDocument: pdf.name).path))
+        #expect(FileManager.default.fileExists(atPath: AppPaths.parsedMarkdownURL(forDocument: png.name).path))
+    }
+
+    @Test func deleteDuringParseLeavesNoEntryAndNoOrphan() async throws {
+        let store = DocumentStore()
+        defer { store.deleteAll() }
+        let file = try importDoc(into: store)
+        let parser = ParseController(documents: store)
+        let text = markdown
+        parser.parseOverride = { file, _ in
+            store.delete(file)  // the user deletes the document while it is parsing
+            return (text, ("2024-01-01", "Blood"))
+        }
+        parser.enqueue([file], baseURL: URL(string: "http://127.0.0.1:1")!, gate: LLMGate())
+        for _ in 0..<250 where parser.isBusy { try await Task.sleep(nanoseconds: 20_000_000) }
+
+        #expect(store.parsedDocuments.isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: AppPaths.parsedMarkdownURL(forDocument: file.name).path))
+        #expect(!FileManager.default.fileExists(atPath: AppPaths.parsedMetaURL(forDocument: file.name).path))
     }
 }

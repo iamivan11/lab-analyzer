@@ -165,12 +165,13 @@ struct HealthReportView: View {
 }
 
 #Preview {
+    let documents = DocumentStore()
     HealthReportView()
         .environment(HealthReportStore())
-        .environment(DocumentStore())
+        .environment(documents)
         .environment(ProfileStore())
         .environment(SettingsStore())
         .environment(LlamaServer())
-        .environment(ParseController())
+        .environment(ParseController(documents: documents))
         .environment(LLMGate())
 }

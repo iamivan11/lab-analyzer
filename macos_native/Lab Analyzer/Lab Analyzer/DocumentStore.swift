@@ -22,19 +22,18 @@ struct DocumentFile: Identifiable, Hashable {
 @Observable
 final class DocumentStore {
     private(set) var files: [DocumentFile] = []
-    /// Parsed markdown + `BiomarkerStore.docHash` per parsed file, keyed by its
-    /// markdown URL (documents with the same stem share one file). Filled only
+    /// Parsed markdown + `BiomarkerStore.docHash` per document name. Filled only
     /// by `reloadParsed`, so reads and hashing happen on load, never in a view body.
-    private var parsed: [URL: (text: String, hash: String)] = [:]
+    private var parsed: [String: (text: String, hash: String)] = [:]
     /// Parsed markdown of each document that has text, in file order.
     var parsedDocuments: [(name: String, text: String)] {
         files.compactMap { file in
-            parsed[AppPaths.parsedMarkdownURL(forDocument: file.name)].map { (file.name, $0.text) }
+            parsed[file.name].map { (file.name, $0.text) }
         }
     }
     /// Content hashes of `parsedDocuments`.
     var parsedHashes: Set<String> {
-        Set(files.compactMap { parsed[AppPaths.parsedMarkdownURL(forDocument: $0.name)]?.hash })
+        Set(files.compactMap { parsed[$0.name]?.hash })
     }
     /// Test seam: counts or replaces disk reads of parsed markdown.
     private let readText: (URL) -> String?
@@ -74,17 +73,23 @@ final class DocumentStore {
     /// encrypted files fail to read, which drops the plaintext from memory.
     func reloadParsed() {
         parsed = [:]
-        for file in files { reloadParsed(file) }
+        files.forEach(load)
     }
 
-    /// Re-read one document's parsed markdown (after it was written); a
-    /// missing or blank file drops its entry.
+    /// Re-read one document's parsed markdown (after it was written). Ignores
+    /// documents no longer listed, so a delete during a parse cannot re-add an entry.
     func reloadParsed(_ file: DocumentFile) {
+        guard files.contains(where: { $0.name == file.name }) else { return }
+        load(file)
+    }
+
+    /// A missing or blank file drops the entry.
+    private func load(_ file: DocumentFile) {
         let url = AppPaths.parsedMarkdownURL(forDocument: file.name)
         if let text = readText(url), !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            parsed[url] = (text, BiomarkerStore.docHash(text))
+            parsed[file.name] = (text, BiomarkerStore.docHash(text))
         } else {
-            parsed[url] = nil
+            parsed[file.name] = nil
         }
     }
 
@@ -113,7 +118,7 @@ final class DocumentStore {
 
     func delete(_ file: DocumentFile) {
         removeArtifacts(for: file)
-        parsed[AppPaths.parsedMarkdownURL(forDocument: file.name)] = nil
+        parsed[file.name] = nil
         listFiles()
     }
 

@@ -222,10 +222,11 @@ private struct BiomarkerChart: View {
 }
 
 #Preview {
+    let documents = DocumentStore()
     TrendsView()
         .environment(BiomarkerStore())
-        .environment(DocumentStore())
+        .environment(documents)
         .environment(LlamaServer())
-        .environment(ParseController())
+        .environment(ParseController(documents: documents))
         .environment(LLMGate())
 }

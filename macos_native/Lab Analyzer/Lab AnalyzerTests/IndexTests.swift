@@ -281,8 +281,9 @@ struct IndexTests {
     }
 
     private func parsedFile() -> DocumentFile {
-        DocumentFile(
-            url: URL(fileURLWithPath: "/tmp/idxtest-\(UUID().uuidString).pdf"), sizeBytes: 0)
+        let url = URL(fileURLWithPath: "/tmp/idxtest-\(UUID().uuidString).pdf")
+        try? Data("x".utf8).write(to: url)  // the parser skips documents deleted mid-parse
+        return DocumentFile(url: url, sizeBytes: 0)
     }
 
     private func waitUntilIdle(_ parser: ParseController) async throws {
@@ -290,6 +291,7 @@ struct IndexTests {
     }
 
     private func removeParsed(_ file: DocumentFile) {
+        try? FileManager.default.removeItem(at: file.url)
         try? FileManager.default.removeItem(at: AppPaths.parsedMarkdownURL(forDocument: file.name))
         try? FileManager.default.removeItem(at: AppPaths.parsedMetaURL(forDocument: file.name))
     }
@@ -300,7 +302,7 @@ struct IndexTests {
         let fake = FakeEmbedder()
         let file = parsedFile()
         defer { removeParsed(file) }
-        let parser = ParseController()
+        let parser = ParseController(documents: DocumentStore())
         let markdown = "# Report\nHemoglobin 14 g/dL"
         parser.parseOverride = { _, _ in (markdown, ("2024-01-01", "Blood")) }
 
@@ -320,7 +322,7 @@ struct IndexTests {
     @Test func failedParseDoesNotTriggerIndexing() async throws {
         let file = parsedFile()
         defer { removeParsed(file) }
-        let parser = ParseController()
+        let parser = ParseController(documents: DocumentStore())
         parser.parseOverride = { _, _ in throw LlamaError.message("parse failed") }
         var fired = 0
         parser.enqueue([file], baseURL: URL(string: "http://127.0.0.1:1")!, gate: LLMGate()) {

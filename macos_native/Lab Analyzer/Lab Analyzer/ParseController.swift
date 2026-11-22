@@ -4,7 +4,7 @@
 //
 //  Drives document parsing: runs DocumentParser against the loaded vision
 //  model, tracks per-document progress, and writes the resulting markdown
-//  to parsing_output/<stem>.md. One parse at a time — llama-server holds a
+//  to parsing_output/<file name>.md. One parse at a time — llama-server holds a
 //  single slot.
 //
 
@@ -38,9 +38,9 @@ final class ParseController {
         -> (markdown: String, meta: (reportDate: String, reportType: String)))?
 
     /// Owner of the parsed-document cache; told when a parsed file is written.
-    private let documents: DocumentStore?
+    private let documents: DocumentStore
 
-    init(documents: DocumentStore? = nil) { self.documents = documents }
+    init(documents: DocumentStore) { self.documents = documents }
 
     var isBusy: Bool { task != nil }
 
@@ -48,7 +48,7 @@ final class ParseController {
         states[file.name] ?? .idle
     }
 
-    /// True once parsing_output/<stem>.md exists.
+    /// True once parsing_output/<file name>.md exists.
     func isParsed(_ file: DocumentFile) -> Bool {
         FileManager.default.fileExists(atPath: AppPaths.parsedMarkdownURL(forDocument: file.name).path)
     }
@@ -150,6 +150,8 @@ final class ParseController {
     private func save(
         _ markdown: String, meta: (reportDate: String, reportType: String), for file: DocumentFile
     ) throws {
+        // Deleted while parsing: write nothing, so no orphan output is left.
+        guard FileManager.default.fileExists(atPath: file.url.path) else { return }
         let metaURL = AppPaths.parsedMetaURL(forDocument: file.name)
         let doc = DocMeta(reportDate: meta.reportDate, reportType: meta.reportType)
         guard let data = try? JSONEncoder().encode(doc),
@@ -160,7 +162,7 @@ final class ParseController {
             throw LlamaError.message(
                 "Could not save the parsed document. Check free disk space and try again.")
         }
-        documents?.reloadParsed(file)
+        documents.reloadParsed(file)
     }
 }
 
