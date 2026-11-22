@@ -31,7 +31,7 @@ struct DocumentsView: View {
     private var indexAfterParse: @MainActor @Sendable () -> Void {
         let store = store, index = index, embedder = embedder
         return {
-            let docs = DocumentIndex.parsedDocuments(in: store.files)
+            let docs = store.parsedDocuments
             Task { await index.sync(documents: docs, embedder: embedder, retryFailed: true) }
         }
     }

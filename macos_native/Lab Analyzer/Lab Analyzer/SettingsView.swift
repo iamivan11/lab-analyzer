@@ -36,16 +36,6 @@ struct SettingsView: View {
     @State private var currentPassword = ""
     @State private var securityMessage = ""
 
-    private var parsedDocuments: [(name: String, text: String)] {
-        documentStore.files.compactMap { file in
-            let url = AppPaths.parsedMarkdownURL(forDocument: file.name)
-            guard let text = SecureFile.readString(url),
-                  !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            else { return nil }
-            return (file.name, text)
-        }
-    }
-
     private var defaultChoices: [ApprovedModel] {
         ModelCatalog.defaultChoiceIDs.compactMap { ModelCatalog.model(id: $0) }
     }
@@ -96,7 +86,7 @@ struct SettingsView: View {
                         ProgressView().controlSize(.small)
                     } else {
                         Button("Reindex") { reindex() }
-                            .disabled(parsedDocuments.isEmpty)
+                            .disabled(documentStore.parsedDocuments.isEmpty)
                     }
                 }
             } header: {
@@ -148,7 +138,7 @@ struct SettingsView: View {
     private func reindex() {
         reindexing = true
         Task {
-            await index.rebuild(documents: parsedDocuments, embedder: embedder)
+            await index.rebuild(documents: documentStore.parsedDocuments, embedder: embedder)
             reindexing = false
         }
     }

@@ -40,16 +40,6 @@ struct ChatView: View {
             + "Documents window in the app, then retry the question."
     }
 
-    private var parsedDocuments: [(name: String, text: String)] {
-        documents.files.compactMap { file in
-            let url = AppPaths.parsedMarkdownURL(forDocument: file.name)
-            guard let text = SecureFile.readString(url),
-                  !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            else { return nil }
-            return (file.name, text)
-        }
-    }
-
     var body: some View {
         HStack(spacing: 0) {
             if showSidebar {
@@ -211,8 +201,8 @@ struct ChatView: View {
                 Toggle("Use Documents", isOn: $useDocuments)
                     .toggleStyle(.checkbox)
                     .font(.caption)
-                    .disabled(parsedDocuments.isEmpty)
-                    .help(parsedDocuments.isEmpty
+                    .disabled(documents.parsedDocuments.isEmpty)
+                    .help(documents.parsedDocuments.isEmpty
                           ? "Parse documents to search them in chat"
                           : "Include relevant excerpts from your documents")
                 Spacer()
@@ -280,7 +270,7 @@ struct ChatView: View {
                 let ctx = server.contextSize
                 let chatID = chats.currentID
                 var context = profileStore.profile.contextString
-                let docs = parsedDocuments
+                let docs = documents.parsedDocuments
                 if useDocuments, !docs.isEmpty {
                     // Embed only what parse-time indexing has not covered yet
                     // (failed documents are skipped), then pull the most

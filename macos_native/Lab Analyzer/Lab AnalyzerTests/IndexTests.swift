@@ -301,11 +301,12 @@ struct IndexTests {
         let file = parsedFile()
         defer { removeParsed(file) }
         let parser = ParseController()
-        parser.parseOverride = { _, _ in ("# Report\nHemoglobin 14 g/dL", ("2024-01-01", "Blood")) }
+        let markdown = "# Report\nHemoglobin 14 g/dL"
+        parser.parseOverride = { _, _ in (markdown, ("2024-01-01", "Blood")) }
 
-        // Same wiring as DocumentsView.indexAfterParse.
+        // Same wiring as DocumentsView.indexAfterParse (minus the DocumentStore cache).
         parser.enqueue([file], baseURL: URL(string: "http://127.0.0.1:1")!, gate: LLMGate()) {
-            let docs = DocumentIndex.parsedDocuments(in: [file])
+            let docs = [(name: file.name, text: markdown)]
             Task { await index.sync(documents: docs, embedder: fake, retryFailed: true) }
         }
         try await waitUntilIdle(parser)

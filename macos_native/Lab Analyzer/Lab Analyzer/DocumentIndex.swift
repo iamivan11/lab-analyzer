@@ -156,16 +156,6 @@ final class DocumentIndex {
         try? JSONEncoder().encode(chunks)
     }
 
-    /// Parsed markdown of each document that has any text.
-    static func parsedDocuments(in files: [DocumentFile]) -> [(name: String, text: String)] {
-        files.compactMap { file in
-            guard let text = SecureFile.readString(AppPaths.parsedMarkdownURL(forDocument: file.name)),
-                  !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            else { return nil }
-            return (file.name, text)
-        }
-    }
-
     /// Rebuild the whole index from every parsed document, embedding chunks
     /// with the jina model via the Embedder. Retries failed documents too.
     func rebuild(documents: [(name: String, text: String)], embedder: any TextEmbedder) async {
