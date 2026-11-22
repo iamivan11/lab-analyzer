@@ -49,10 +49,25 @@ struct ChatService {
     user preferences, and conclusions reached.
     """
 
-    /// Build the request message array. Recent turns that fit the input
-    /// budget are kept verbatim; older turns are summarized into one note so
-    /// long chats don't overflow the context window (mirrors the Python
-    /// summarize_history / _build_history_context).
+    private static let summaryMaxTokens = 1024
+    private static let safetyTokens = 512
+
+    /// In-memory summary of the oldest `covered` messages of one chat.
+    /// `lastID` is the id of message `covered - 1`, to detect a changed history.
+    struct Summary {
+        let covered: Int
+        let lastID: UUID
+        let text: String
+
+        /// `covered` if this summary still matches `history`, else 0.
+        func validCovered(in history: [ChatMessage]) -> Int {
+            covered > 0 && covered < history.count && history[covered - 1].id == lastID
+                ? covered : 0
+        }
+    }
+    /// Latest summary per chat id.
+    static var summaries: [UUID: Summary] = [:]
+
     /// True if a generation error is the server rejecting the prompt for
     /// exceeding the context window.
     static func isContextOverflow(_ error: Error) -> Bool {
@@ -62,52 +77,109 @@ struct ChatService {
             && (l.contains("exceed") || l.contains("size") || l.contains("too long"))
     }
 
+    /// Ceiling division by 3 chars/token — matches the Python
+    /// _estimate_tokens (core/llm_engine.py): empty → 0, else ⌈len/3⌉.
+    static func estTokens(_ s: String) -> Int { s.isEmpty ? 0 : max(1, (s.count + 2) / 3) }
+
+    /// Index of the oldest message kept verbatim: the newest turns that fit
+    /// `budget` tokens (the last one always stays), never starting on an
+    /// orphaned assistant turn (it joins the summarized part instead).
+    static func windowStart(_ history: [ChatMessage], budget: Int) -> Int {
+        var start = history.count
+        var used = 0
+        for message in history.reversed() {
+            let cost = estTokens(message.content) + 4
+            if start < history.count, used + cost > budget { break }
+            start -= 1
+            used += cost
+        }
+        while start < history.count, history[start].role == .assistant { start += 1 }
+        return start
+    }
+
+    /// Messages `[0, start)` fall out of the window. A cached summary covering
+    /// `covered` of them needs only `[covered, start)` folded in; if it already
+    /// covers `start`, nothing is folded and the window shrinks to `covered`.
+    static func foldPlan(start: Int, covered: Int) -> (fold: Range<Int>, verbatimFrom: Int) {
+        (min(covered, start)..<start, max(covered, start))
+    }
+
+    /// Oldest-first chunks of at most `maxTokens` each; one over-long line is cut.
+    static func chunks(of lines: [String], maxTokens: Int) -> [[String]] {
+        var result: [[String]] = []
+        var used = 0
+        for line in lines.map({ String($0.prefix(maxTokens * 3)) }) {
+            let cost = estTokens(line)
+            if result.isEmpty || used + cost > maxTokens {
+                result.append([])
+                used = 0
+            }
+            result[result.count - 1].append(line)
+            used += cost
+        }
+        return result
+    }
+
+    /// Fold `messages` into `summary`, oldest first, in chunks that fit the
+    /// context window. nil if any summarizer call fails.
+    private static func foldSummary(
+        _ summary: String, messages: ArraySlice<ChatMessage>, contextSize: Int, baseURL: URL
+    ) async -> String? {
+        var summary = summary
+        // Per call: prompt + running summary + chunk + output must fit n_ctx.
+        let room = max(256, contextSize - 2 * summaryMaxTokens - safetyTokens
+                       - estTokens(summarizerPrompt) - 64)
+        let lines = messages.map { "\($0.role == .user ? "USER" : "ASSISTANT"): \($0.content)" }
+        for chunk in chunks(of: lines, maxTokens: room) {
+            let prior = summary.isEmpty ? "" : "Summary of earlier turns:\n\(summary)\n\nLater turns:\n"
+            guard let next = try? await LLMStream.complete(
+                system: summarizerPrompt,
+                user: "Summarize this conversation:\n\n" + prior + chunk.joined(separator: "\n"),
+                baseURL: baseURL, maxTokens: summaryMaxTokens),
+                !next.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            else { return nil }
+            summary = next
+        }
+        return summary
+    }
+
+    /// Build the request message array. Recent turns that fit the input
+    /// budget are kept verbatim; older turns are summarized into one note so
+    /// long chats don't overflow the context window (mirrors the Python
+    /// summarize_history / _build_history_context). The summary is cached per
+    /// chat and only extended when more messages fall out of the window.
     static func prepareMessages(
         history: [ChatMessage], profileContext: String, answerDetail: AnswerDetail,
-        contextSize: Int, maxTokens: Int, baseURL: URL, aggressive: Bool = false
+        contextSize: Int, maxTokens: Int, baseURL: URL, chatID: UUID, aggressive: Bool = false
     ) async -> [[String: String]] {
         var system = systemPrompt + "\n\nANSWER DETAIL:\n" + answerDetail.instruction
         if !profileContext.isEmpty { system += "\n\n" + profileContext }
 
-        // Ceiling division by 3 chars/token — matches the Python
-        // _estimate_tokens (core/llm_engine.py): empty → 0, else ⌈len/3⌉.
-        func estTokens(_ s: String) -> Int { s.isEmpty ? 0 : max(1, (s.count + 2) / 3) }
-        let safety = 512
-        let inputBudget = max(0, contextSize - maxTokens - safety)
+        let inputBudget = max(0, contextSize - maxTokens - safetyTokens)
         // Aggressive mode (retry after a context overflow): keep only the
         // current turn verbatim and summarize everything else.
         let budget = aggressive ? 0 : max(0, inputBudget - estTokens(system))
 
-        // Keep the most recent turns that fit; the rest become "older".
-        var kept: [ChatMessage] = []
-        var used = 0
-        for message in history.reversed() {
-            let cost = estTokens(message.content) + 4
-            if !kept.isEmpty, used + cost > budget { break }
-            kept.insert(message, at: 0)
-            used += cost
-        }
-        // Don't let `kept` start with an orphaned assistant turn whose user
-        // prompt got cut — push such leading assistant turns into "older" so
-        // they're covered by the summary instead.
-        while kept.first?.role == .assistant { kept.removeFirst() }
-        let older = history.count > kept.count
-            ? Array(history.prefix(history.count - kept.count)) : []
+        // If everything fits there is no summary; otherwise reserve room for it.
+        var start = windowStart(history, budget: budget)
+        if start > 0 { start = windowStart(history, budget: budget - summaryMaxTokens) }
 
         var apiMessages: [[String: String]] = [["role": "system", "content": system]]
-        if !older.isEmpty {
-            let convo = older
-                .map { "\($0.role == .user ? "USER" : "ASSISTANT"): \($0.content)" }
-                .joined(separator: "\n")
-            if let summary = try? await LLMStream.complete(
-                system: summarizerPrompt,
-                user: "Summarize this conversation:\n\n" + convo,
-                baseURL: baseURL, maxTokens: 1024),
-               !summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        var verbatimFrom = start
+        if start > 0 {
+            let cached = summaries[chatID]
+            let plan = foldPlan(start: start, covered: cached?.validCovered(in: history) ?? 0)
+            let base = plan.fold.lowerBound > 0 ? cached?.text ?? "" : ""
+            if let summary = await foldSummary(
+                base, messages: history[plan.fold], contextSize: contextSize, baseURL: baseURL) {
+                summaries[chatID] = Summary(
+                    covered: plan.verbatimFrom, lastID: history[plan.verbatimFrom - 1].id,
+                    text: summary)
                 apiMessages.append([
                     "role": "system",
                     "content": "Summary of older conversation:\n" + summary,
                 ])
+                verbatimFrom = plan.verbatimFrom
             } else {
                 // Summarization failed — don't silently drop the older turns;
                 // tell the model some context is missing (no silent behavior).
@@ -118,7 +190,7 @@ struct ChatService {
                 ])
             }
         }
-        for message in kept {
+        for message in history[verbatimFrom...] {
             apiMessages.append(["role": message.role.rawValue, "content": message.content])
         }
         return apiMessages

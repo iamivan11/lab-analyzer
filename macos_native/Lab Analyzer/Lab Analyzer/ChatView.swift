@@ -17,7 +17,6 @@ struct ChatView: View {
     @Environment(DocumentStore.self) private var documents
     @Environment(DocumentIndex.self) private var index
     @Environment(Embedder.self) private var embedder
-    @Environment(ModelStore.self) private var modelStore
     @Environment(LLMGate.self) private var gate
 
     @State private var input = ""
@@ -266,11 +265,9 @@ struct ChatView: View {
             }
             do {
                 let history = chats.messages.filter { $0.id != assistantID }
-                // Effective context the model is loaded with (Auto ⇒ model max).
-                let loadedModel = modelStore.loadedID.flatMap { ModelCatalog.model(id: $0) }
-                let ctx = settings.contextSize > 0
-                    ? settings.contextSize
-                    : (loadedModel?.contextLength ?? 8192)
+                // The n_ctx the running server actually launched with.
+                let ctx = server.contextSize
+                let chatID = chats.currentID
                 var context = profileStore.profile.contextString
                 if useDocuments, !parsedDocuments.isEmpty {
                     // Keep the index in sync with the parsed documents,
@@ -288,7 +285,8 @@ struct ChatView: View {
                 var apiMessages = await ChatService.prepareMessages(
                     history: history, profileContext: context,
                     answerDetail: settings.answerDetail,
-                    contextSize: ctx, maxTokens: settings.maxTokens, baseURL: base)
+                    contextSize: ctx, maxTokens: settings.maxTokens, baseURL: base,
+                    chatID: chatID)
                 var compressedRetry = false
                 while true {
                     do {
@@ -313,7 +311,7 @@ struct ChatView: View {
                                 history: history, profileContext: context,
                                 answerDetail: settings.answerDetail,
                                 contextSize: ctx, maxTokens: settings.maxTokens,
-                                baseURL: base, aggressive: true)
+                                baseURL: base, chatID: chatID, aggressive: true)
                             continue
                         }
                         throw error

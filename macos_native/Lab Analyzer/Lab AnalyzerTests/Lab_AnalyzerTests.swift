@@ -65,4 +65,101 @@ struct Lab_AnalyzerTests {
         #expect(BiomarkerStore.outcome(failed: 3, total: 3, hasData: false)
             == (.failed("No document extracted: output cut off or unreadable."), nil))
     }
+
+    // MARK: Context budget
+
+    @MainActor
+    @Test func effectiveContextIsOneNumberForServerAndLabel() {
+        #expect(SettingsStore.effectiveContext(setting: 0, modelMax: 262_144) == 32_768)
+        #expect(SettingsStore.effectiveContext(setting: 0, modelMax: 8192) == 8192)
+        #expect(SettingsStore.effectiveContext(setting: 16_384, modelMax: 262_144) == 16_384)
+        #expect(SettingsStore.contextLabel(0) == "Auto (32K)")
+    }
+
+    private func turns(_ count: Int, chars: Int) -> [ChatMessage] {
+        (0..<count).map {
+            ChatMessage(role: $0 % 2 == 0 ? .user : .assistant,
+                        content: String(repeating: "x", count: chars))
+        }
+    }
+
+    // 30 chars ⇒ 10 tokens + 4 per message = 14.
+    @MainActor
+    @Test func windowKeepsNewestTurnsThatFitAndNeverStartsOnAssistant() {
+        let h = turns(5, chars: 30)  // u a u a u
+        #expect(ChatService.windowStart(h, budget: 1000) == 0)
+        #expect(ChatService.windowStart(h, budget: 14 * 3) == 2)
+        #expect(ChatService.windowStart(h, budget: 14 * 2) == 4)  // a(3) dropped: orphan
+        #expect(ChatService.windowStart(h, budget: 0) == 4)  // current turn always stays
+    }
+
+    @MainActor
+    @Test func foldPlanFoldsOnlyWhatFellOutSinceTheCachedSummary() {
+        #expect(ChatService.foldPlan(start: 4, covered: 0) == (0..<4, 4))
+        #expect(ChatService.foldPlan(start: 4, covered: 2) == (2..<4, 4))
+        #expect(ChatService.foldPlan(start: 4, covered: 4) == (4..<4, 4))  // cache hit
+        #expect(ChatService.foldPlan(start: 2, covered: 4) == (2..<2, 4))  // window shrinks
+    }
+
+    @MainActor
+    @Test func summaryValidOnlyForTheHistoryItCovers() {
+        let h = turns(5, chars: 3)
+        let s = ChatService.Summary(covered: 4, lastID: h[3].id, text: "s")
+        #expect(s.validCovered(in: h) == 4)
+        #expect(s.validCovered(in: Array(h.prefix(4))) == 0)  // must leave the current turn
+        var edited = h
+        edited[3] = ChatMessage(role: .assistant, content: "other")
+        #expect(s.validCovered(in: edited) == 0)
+    }
+
+    @MainActor
+    @Test func summarizerChunksFitAndCutOverlongLine() {
+        let lines = Array(repeating: String(repeating: "x", count: 30), count: 5)  // 10 tokens each
+        #expect(ChatService.chunks(of: lines, maxTokens: 20).map(\.count) == [2, 2, 1])
+        let cut = ChatService.chunks(of: [String(repeating: "x", count: 900)], maxTokens: 20)
+        #expect(cut == [[String(repeating: "x", count: 60)]])
+        #expect(ChatService.chunks(of: [], maxTokens: 20).isEmpty)
+    }
+
+    // Dead port: any summarizer call would fail and show up as the "omitted" note.
+    private let dead = URL(string: "http://127.0.0.1:9")!
+    // 3000 chars ⇒ 1004 tokens per turn. Budget 3022 keeps 3 turns, but 1024 of
+    // it is reserved for the summary, leaving only the last one verbatim.
+    @MainActor private func prepare(_ h: [ChatMessage], chatID: UUID) async -> [[String: String]] {
+        let system = ChatService.systemPrompt + "\n\nANSWER DETAIL:\n" + AnswerDetail.short.instruction
+        return await ChatService.prepareMessages(
+            history: h, profileContext: "", answerDetail: .short,
+            contextSize: 3022 + ChatService.estTokens(system) + 100 + 512, maxTokens: 100,
+            baseURL: dead, chatID: chatID)
+    }
+
+    @MainActor
+    @Test func cachedSummaryIsReusedWithoutAModelCall() async {
+        let h = turns(5, chars: 3000)
+        let id = UUID()
+        ChatService.summaries[id] = .init(covered: 4, lastID: h[3].id, text: "CACHED")
+        let msgs = await prepare(h, chatID: id)
+        #expect(msgs.count == 3)  // system, summary, current turn
+        #expect(msgs[1]["content"] == "Summary of older conversation:\nCACHED")
+        #expect(msgs[2]["content"] == h[4].content)
+    }
+
+    @MainActor
+    @Test func staleSummaryIsNotReused() async {
+        let h = turns(5, chars: 3000)
+        let id = UUID()
+        ChatService.summaries[id] = .init(covered: 4, lastID: UUID(), text: "STALE")
+        let msgs = await prepare(h, chatID: id)
+        #expect(msgs[1]["content"]?.hasPrefix("Note: earlier parts") == true)  // refold failed
+        #expect(ChatService.summaries[id]?.text == "STALE")  // failed refold keeps the old entry
+        #expect(msgs.count == 3)
+    }
+
+    @MainActor
+    @Test func shortChatIsSentWholeWithoutSummary() async {
+        let h = turns(3, chars: 30)
+        let msgs = await prepare(h, chatID: UUID())
+        #expect(msgs.count == 4)  // system + 3 turns
+        #expect(msgs.dropFirst().map { $0["role"] } == ["user", "assistant", "user"])
+    }
 }

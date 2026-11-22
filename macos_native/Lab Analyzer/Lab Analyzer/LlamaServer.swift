@@ -24,11 +24,17 @@ final class LlamaServer {
     private(set) var status: Status = .idle
     /// Base URL of the running server, e.g. http://127.0.0.1:51234
     private(set) var baseURL: URL?
+    /// The n_ctx the running server was launched with. Every token budget
+    /// must read this, not the setting (which may have changed since load).
+    private(set) var contextSize = 0
 
     private var process: Process?
     private var port: Int = 0
     private var stderrPipe: Pipe?
     private var stderrRing: StderrRing?
+    /// Exit of the process stop() just terminated. start() awaits it so two
+    /// large models are never resident at once (swap / jetsam).
+    private var exiting: Task<Void, Never>?
 
     private let host = "127.0.0.1"
 
@@ -61,9 +67,11 @@ final class LlamaServer {
     /// Start the server for `model` (+ its projector if multimodal).
     /// Throws if the binary is missing, the process won't spawn, or the
     /// server doesn't become healthy within the timeout.
-    func start(model: ApprovedModel, contextSize: Int = 0) async throws {
+    func start(model: ApprovedModel, contextSize requested: Int = 0) async throws {
         stop()
         status = .starting
+        await exiting?.value
+        exiting = nil
 
         guard let binary = AppPaths.llamaServerURL else {
             let msg = "Bundled llama-server is missing."
@@ -80,14 +88,10 @@ final class LlamaServer {
         let freePort = try Self.findFreePort()
         port = freePort
 
-        // contextSize <= 0 means "Auto". The Python app defaults to 32768
-        // (core/llm_server.py); the model's native max (e.g. 262144 for
-        // Qwen3) reserves a huge KV cache for no benefit on a single-user
-        // app and risks memory pressure. Cap Auto at 32768, bounded by the
-        // model's own maximum.
-        let n_ctx = contextSize > 0 ? contextSize : min(model.contextLength, 32_768)
+        let n_ctx = SettingsStore.effectiveContext(setting: requested, modelMax: model.contextLength)
+        contextSize = n_ctx
         AppLog.log("SERVER", "start model=\(model.displayName) ctx=\(n_ctx) "
-                   + "(setting=\(contextSize)) multimodal=\(model.mmprojLocal != nil)")
+                   + "(setting=\(requested)) multimodal=\(model.mmprojLocal != nil)")
 
         var args: [String] = [
             "--model", modelURL.path,
@@ -160,8 +164,11 @@ final class LlamaServer {
 
     func stop() {
         if process != nil { AppLog.log("SERVER", "stop() called") }
-        if let proc = process { proc.terminationHandler = nil }
-        process?.terminate()
+        if let proc = process {
+            proc.terminationHandler = nil
+            proc.terminate()
+            exiting = Task { await Self.waitForExit(proc) }
+        }
         process = nil
         stderrPipe?.fileHandleForReading.readabilityHandler = nil
         stderrPipe = nil
@@ -169,6 +176,22 @@ final class LlamaServer {
         baseURL = nil
         if case .ready = status { status = .idle }
         if case .starting = status { status = .idle }
+    }
+
+    /// Wait up to 5 s for `proc` to exit after SIGTERM, then SIGKILL it.
+    private static func waitForExit(_ proc: Process) async {
+        if await exited(proc, within: 5) { return }
+        AppLog.log("SERVER", "pid=\(proc.processIdentifier) ignored SIGTERM, sending SIGKILL")
+        kill(proc.processIdentifier, SIGKILL)
+        _ = await exited(proc, within: 2)
+    }
+
+    private static func exited(_ proc: Process, within seconds: TimeInterval) async -> Bool {
+        let deadline = Date().addingTimeInterval(seconds)
+        while proc.isRunning, Date() < deadline {
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+        return !proc.isRunning
     }
 
     /// The server process exited without us calling stop() — treat it as a

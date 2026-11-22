@@ -59,14 +59,23 @@ final class SettingsStore {
         didSet { UserDefaults.standard.set(answerDetail.rawValue, forKey: detailKey) }
     }
 
-    /// Context-window sizes the user can pick. `0` means "Auto" — load the
-    /// model with its native maximum context (matching the Python app), so
-    /// large prompts like a multi-document health report fit. Explicit
-    /// smaller values trade capacity for lower memory use.
+    /// Context-window sizes the user can pick. `0` means "Auto": load at
+    /// `autoContext`, bounded by the model's own maximum. Explicit values
+    /// trade capacity for memory.
     static let contextChoices = [0, 8192, 16384, 32768, 65536, 131072]
 
+    /// What Auto loads. A model's native maximum (e.g. 262144) would reserve a
+    /// huge KV cache for no benefit in a single-user app.
+    static let autoContext = 32_768
+
+    /// The n_ctx llama-server launches with. Single source of truth: every
+    /// token budget reads `LlamaServer.contextSize`, which comes from here.
+    static func effectiveContext(setting: Int, modelMax: Int) -> Int {
+        setting > 0 ? setting : min(modelMax, autoContext)
+    }
+
     static func contextLabel(_ value: Int) -> String {
-        value == 0 ? "Auto (model maximum)" : "\(value) tokens"
+        value == 0 ? "Auto (\(autoContext / 1024)K)" : "\(value) tokens"
     }
 
     /// Derived chat reply budget for the current Answer Detail level.
@@ -76,8 +85,7 @@ final class SettingsStore {
     private let detailKey = "answer_detail"
 
     init() {
-        // 0 ⇒ Auto (model's native maximum). This is the default so reports
-        // and long chats fit out of the box, matching the Python app.
+        // 0 ⇒ Auto (`autoContext`), the default, matching the Python app.
         contextSize = UserDefaults.standard.integer(forKey: ctxKey)
         let raw = UserDefaults.standard.string(forKey: detailKey) ?? ""
         answerDetail = AnswerDetail(rawValue: raw) ?? .balanced
