@@ -173,17 +173,26 @@ final class Embedder {
 
         let dest = modelURL
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
-            let task = GGUFFile.download(from: url, to: dest) { error in
+            let task = GGUFFile.download(
+                from: url, to: dest,
+                // A refused resume restarts as a new task: follow its progress.
+                onRestart: { [weak self] fresh in Task { @MainActor in self?.observeDownload(fresh) } }
+            ) { error in
                 if let error { cont.resume(throwing: error) } else { cont.resume() }
             }
-            downloadObservation = task.progress.observe(\.fractionCompleted) { [weak self] p, _ in
-                let f = p.fractionCompleted
-                Task { @MainActor in self?.state = .downloading(f) }
-            }
+            observeDownload(task)
             task.resume()
         }
         downloadObservation?.invalidate()
         downloadObservation = nil
+    }
+
+    private func observeDownload(_ task: URLSessionDownloadTask) {
+        downloadObservation?.invalidate()
+        downloadObservation = task.progress.observe(\.fractionCompleted) { [weak self] p, _ in
+            let f = p.fractionCompleted
+            Task { @MainActor in self?.state = .downloading(f) }
+        }
     }
 
     private func startServer() async throws -> URL {

@@ -26,6 +26,13 @@ struct ApprovedModel: Identifiable, Hashable {
     let contextLength: Int
 
     var isMultimodal: Bool { mmprojFile != nil }
+
+    /// Where the primary GGUF and (if multimodal) the projector live on disk.
+    var fileURLs: [URL] {
+        [modelFile, mmprojLocal].compactMap { $0 }.map {
+            AppPaths.modelFileURL(for: self, localName: $0)
+        }
+    }
 }
 
 enum ModelCatalog {
@@ -82,19 +89,5 @@ enum ModelCatalog {
 
     static func model(id: String) -> ApprovedModel? {
         all.first { $0.id == id }
-    }
-
-    /// The approved model whose primary GGUF lives at `url`, if any.
-    /// Matches both the nested layout (`models/<DisplayName>/<file>`) and
-    /// the legacy flat layout (`models/<file>`).
-    static func model(forFileURL url: URL) -> ApprovedModel? {
-        let name = url.lastPathComponent
-        let parent = url.deletingLastPathComponent().lastPathComponent
-        for model in all where model.modelFile == name {
-            if parent == model.displayName || parent == "models" {
-                return model
-            }
-        }
-        return nil
     }
 }

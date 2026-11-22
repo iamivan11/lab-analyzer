@@ -20,7 +20,8 @@ final class ModelDownloader {
     /// Last error message per model id (cleared when a new download starts).
     private(set) var errorByID: [String: String] = [:]
 
-    private var tasksByID: [String: [URLSessionDownloadTask]] = [:]
+    /// Live task per destination file, by model id.
+    private var tasksByID: [String: [URL: URLSessionDownloadTask]] = [:]
     private var fractionByTask: [Int: Double] = [:]
     private var observationsByID: [String: [NSKeyValueObservation]] = [:]
     private var remainingByID: [String: Int] = [:]
@@ -64,7 +65,7 @@ final class ModelDownloader {
             at: dir, withIntermediateDirectories: true
         )
 
-        var tasks: [URLSessionDownloadTask] = []
+        var tasks: [URL: URLSessionDownloadTask] = [:]
         var observations: [NSKeyValueObservation] = []
 
         for file in files {
@@ -72,41 +73,65 @@ final class ModelDownloader {
                 continue
             }
             let dest = AppPaths.modelFileURL(for: model, localName: file.local)
-            let task = GGUFFile.download(from: url, to: dest, session: session) {
-                [weak self] error in
+            let task = GGUFFile.download(
+                from: url, to: dest, session: session,
+                onRestart: { [weak self] fresh in
+                    Task { @MainActor in
+                        self?.replace(fresh, for: dest, modelID: model.id, generation: generation)
+                    }
+                }
+            ) { [weak self] error in
                 self?.handleCompletion(
                     modelID: model.id, generation: generation, error: error, store: store
                 )
             }
-            let obs = task.progress.observe(\.fractionCompleted) {
-                [weak self] progress, _ in
-                let id = task.taskIdentifier
-                let fraction = progress.fractionCompleted
-                Task { @MainActor in
-                    self?.updateFraction(modelID: model.id, taskID: id, fraction: fraction)
-                }
-            }
-            tasks.append(task)
-            observations.append(obs)
+            tasks[dest] = task
+            observations.append(observe(task, modelID: model.id))
         }
 
         tasksByID[model.id] = tasks
         observationsByID[model.id] = observations
-        tasks.forEach { $0.resume() }
+        tasks.values.forEach { $0.resume() }
     }
 
+    /// A user cancel throws the partial files away too.
     func cancel(_ model: ApprovedModel) {
-        tasksByID[model.id]?.forEach { $0.cancel() }
+        tasksByID[model.id]?.values.forEach { $0.cancel() }
+        model.fileURLs.forEach(GGUFFile.discardResumeData(for:))
         finish(model.id)
         errorByID[model.id] = "Download cancelled"
     }
 
     // MARK: Internals
 
+    private func observe(_ task: URLSessionDownloadTask, modelID: String) -> NSKeyValueObservation {
+        task.progress.observe(\.fractionCompleted) { [weak self] progress, _ in
+            let id = task.taskIdentifier
+            let fraction = progress.fractionCompleted
+            Task { @MainActor in
+                self?.updateFraction(modelID: modelID, taskID: id, fraction: fraction)
+            }
+        }
+    }
+
+    /// `fresh` took over `dest` after a resumed request was refused (already
+    /// started by GGUFFile). Track it like the original; if the download was
+    /// cancelled meanwhile, stop it.
+    private func replace(
+        _ fresh: URLSessionDownloadTask, for dest: URL, modelID: String, generation: Int
+    ) {
+        guard generationByID[modelID] == generation, progressByID[modelID] != nil,
+              let old = tasksByID[modelID]?[dest]
+        else { fresh.cancel(); return }
+        fractionByTask[old.taskIdentifier] = nil
+        tasksByID[modelID]?[dest] = fresh
+        observationsByID[modelID, default: []].append(observe(fresh, modelID: modelID))
+    }
+
     private func updateFraction(modelID: String, taskID: Int, fraction: Double) {
         guard progressByID[modelID] != nil else { return }
         fractionByTask[taskID] = fraction
-        let ids = tasksByID[modelID]?.map(\.taskIdentifier) ?? []
+        let ids = tasksByID[modelID]?.values.map(\.taskIdentifier) ?? []
         guard !ids.isEmpty else { return }
         let avg = ids.reduce(0.0) { $0 + (fractionByTask[$1] ?? 0) } / Double(ids.count)
         progressByID[modelID] = avg
@@ -129,7 +154,12 @@ final class ModelDownloader {
         guard generationByID[modelID] == generation, progressByID[modelID] != nil else { return }
         if let error {
             errorByID[modelID] = error
-            tasksByID[modelID]?.forEach { $0.cancel() }
+            // Keep the siblings' partial downloads for the next try.
+            for (dest, task) in tasksByID[modelID] ?? [:] {
+                task.cancel(byProducingResumeData: { data in
+                    if let data { GGUFFile.keepResumeData(data, for: dest) }
+                })
+            }
             finish(modelID)
             store.refresh()
             return
@@ -145,7 +175,7 @@ final class ModelDownloader {
     private func finish(_ modelID: String) {
         observationsByID[modelID]?.forEach { $0.invalidate() }
         observationsByID[modelID] = nil
-        if let ids = tasksByID[modelID]?.map(\.taskIdentifier) {
+        if let ids = tasksByID[modelID]?.values.map(\.taskIdentifier) {
             ids.forEach { fractionByTask[$0] = nil }
         }
         tasksByID[modelID] = nil
@@ -192,21 +222,84 @@ nonisolated enum GGUFFile {
         return resumeData.removeValue(forKey: dest.path)
     }
 
+    static func keepResumeData(_ data: Data, for dest: URL) {
+        resumeLock.lock()
+        resumeData[dest.path] = data
+        resumeLock.unlock()
+    }
+
+    /// The partial file URLSession keeps in tmp for `resumeData`. The data is a
+    /// stored blob, so fail closed: only a plain "CFNetworkDownload_*" name
+    /// directly inside the temp folder is accepted.
+    static func partialFile(in resumeData: Data) -> URL? {
+        // An NSKeyedArchiver archive of a dictionary; CFNetwork writes the literal
+        // string "NSKeyedArchiveRootObjectKey" as its root key (not Foundation's "root").
+        guard let archive = try? NSKeyedUnarchiver(forReadingFrom: resumeData) else { return nil }
+        archive.requiresSecureCoding = false
+        defer { archive.finishDecoding() }
+        let info = (try? archive.decodeTopLevelObject(forKey: "NSKeyedArchiveRootObjectKey"))
+            as? [String: Any]
+        let tmpDir = FileManager.default.temporaryDirectory
+        guard let name = info?["NSURLSessionResumeInfoTempFileName"] as? String,
+              name.hasPrefix("CFNetworkDownload_"), !name.contains("/")
+        else { return nil }
+        let url = tmpDir.appendingPathComponent(name)
+        guard url.deletingLastPathComponent().standardizedFileURL.path
+                == tmpDir.standardizedFileURL.path
+        else { return nil }
+        return url
+    }
+
+    /// Forgets the resume data for `dest` (user cancel, model delete) and
+    /// removes the partial file it points to: URLSession keeps that in tmp
+    /// for as long as someone holds the data.
+    static func discardResumeData(for dest: URL) {
+        guard let data = takeResumeData(for: dest), let partial = partialFile(in: data) else { return }
+        // attributesOfItem does not follow symlinks: only a plain file goes.
+        let type = (try? FileManager.default.attributesOfItem(atPath: partial.path))?[.type]
+        guard type as? FileAttributeType == .typeRegular else { return }
+        try? FileManager.default.removeItem(at: partial)
+    }
+
+    /// A resumed request answered with one of these has an expired signed URL
+    /// (CDN redirect) or a range the server no longer accepts.
+    private static let restartStatuses: Set<Int> = [401, 403, 410, 416]
+
+    /// True when a finished resumed request was refused and a fresh one should
+    /// start. Never after an error: a cancelled task must stay cancelled.
+    static func shouldRestart(response: URLResponse?, error: Error?) -> Bool {
+        guard error == nil, let status = (response as? HTTPURLResponse)?.statusCode else {
+            return false
+        }
+        return restartStatuses.contains(status)
+    }
+
     /// Returns an unstarted task; the caller adds progress and calls resume().
     /// After a network failure the next call for the same `dest` resumes where
-    /// the last one stopped. `completion` gets nil only after the file passed
-    /// the HTTP status, size and magic checks and was moved to `dest`.
+    /// the last one stopped. If that resumed request is refused (see
+    /// `restartStatuses`), one fresh request starts by itself, once, and
+    /// `onRestart` gets that (already started) task. `completion` gets nil only
+    /// after the file passed the HTTP status, size and magic checks and was
+    /// moved to `dest`.
     static func download(
         from url: URL, to dest: URL, session: URLSession = .shared,
+        onRestart: (@Sendable (URLSessionDownloadTask) -> Void)? = nil,
         completion: @escaping @Sendable (Error?) -> Void
     ) -> URLSessionDownloadTask {
         let handler: @Sendable (URL?, URLResponse?, Error?) -> Void = { tmp, response, error in
             completion(finish(tmp: tmp, response: response, error: error, dest: dest))
         }
-        if let data = takeResumeData(for: dest) {
-            return session.downloadTask(withResumeData: data, completionHandler: handler)
+        guard let data = takeResumeData(for: dest) else {
+            return session.downloadTask(with: url, completionHandler: handler)
         }
-        return session.downloadTask(with: url, completionHandler: handler)
+        return session.downloadTask(withResumeData: data) { tmp, response, error in
+            guard shouldRestart(response: response, error: error)
+            else { return handler(tmp, response, error) }
+            if let tmp { try? FileManager.default.removeItem(at: tmp) }
+            let fresh = session.downloadTask(with: url, completionHandler: handler)
+            onRestart?(fresh)
+            fresh.resume()
+        }
     }
 
     // Runs inside the completion handler: URLSession deletes `tmp` on return.
@@ -221,9 +314,7 @@ nonisolated enum GGUFFile {
             let ns = error as NSError
             if ns.code != NSURLErrorCancelled,
                let data = ns.userInfo[NSURLSessionDownloadTaskResumeData] as? Data {
-                resumeLock.lock()
-                resumeData[dest.path] = data
-                resumeLock.unlock()
+                keepResumeData(data, for: dest)
             }
             return error
         }

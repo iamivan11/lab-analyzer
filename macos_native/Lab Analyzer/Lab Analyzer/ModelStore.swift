@@ -31,24 +31,12 @@ final class ModelStore {
         refresh()
     }
 
-    /// Locations of one model file: current nested layout, then legacy flat.
-    private func urls(_ model: ApprovedModel, _ name: String) -> [URL] {
-        [AppPaths.modelFileURL(for: model, localName: name),
-         AppPaths.modelsDir.appendingPathComponent(name)]
-    }
-
-    private func names(_ model: ApprovedModel) -> [String] {
-        [model.modelFile, model.mmprojLocal].compactMap { $0 }
-    }
-
     /// Rescan the models directory. A model counts as installed only when
     /// its primary GGUF and (if multimodal) its projector both pass the GGUF
     /// magic + size check, so a saved error page is not "installed".
     func refresh() {
         installedIDs = Set(ModelCatalog.all
-            .filter { model in
-                names(model).allSatisfy { urls(model, $0).contains(where: GGUFFile.isValid) }
-            }
+            .filter { $0.fileURLs.allSatisfy(GGUFFile.isValid) }
             .map(\.id))
     }
 
@@ -67,9 +55,7 @@ final class ModelStore {
     /// The valid default model can't be deleted — it's the guaranteed
     /// fallback. A corrupt default can be, so it can be fetched again.
     func canDelete(_ model: ApprovedModel) -> Bool {
-        let onDisk = names(model).contains { name in
-            urls(model, name).contains { FileManager.default.fileExists(atPath: $0.path) }
-        }
+        let onDisk = model.fileURLs.contains { FileManager.default.fileExists(atPath: $0.path) }
         return onDisk && !(isDefault(model) && isInstalled(model))
     }
 
@@ -86,13 +72,8 @@ final class ModelStore {
     /// model. (Loaded-model auto-swap is wired up in iteration B.)
     func delete(_ model: ApprovedModel) {
         guard canDelete(model) else { return }
-        let dir = AppPaths.modelDir(for: model)
-        try? FileManager.default.removeItem(at: dir)
-        // Legacy flat files, if any.
-        for name in [model.modelFile, model.mmprojLocal].compactMap({ $0 }) {
-            let legacy = AppPaths.modelsDir.appendingPathComponent(name)
-            try? FileManager.default.removeItem(at: legacy)
-        }
+        model.fileURLs.forEach(GGUFFile.discardResumeData(for:))
+        try? FileManager.default.removeItem(at: AppPaths.modelDir(for: model))
         refresh()
     }
 }

@@ -12,7 +12,19 @@ import Testing
 
 /// Serves one canned response; set `response` before each download.
 /// `hang` never answers (until cancelled); `delay` answers late.
+/// `route`, when set, decides per request instead (and `requestLog` records them).
 private final class StubProtocol: URLProtocol, @unchecked Sendable {
+    enum Step {
+        case reply(Int, [String: String], Data)
+        /// Headers and a first part of the body arrive, then nothing more.
+        case partialThenHang([String: String], Data)
+    }
+    nonisolated(unsafe) static var route: ((URLRequest) -> Step)?
+    private static let logLock = NSLock()
+    nonisolated(unsafe) private static var log: [URLRequest] = []
+    static var requestLog: [URLRequest] { logLock.lock(); defer { logLock.unlock() }; return log }
+    static func resetLog() { logLock.lock(); log = []; logLock.unlock() }
+
     nonisolated(unsafe) static var response: (status: Int, headers: [String: String], body: Data) =
         (200, [:], Data())
     nonisolated(unsafe) static var hang = false
@@ -24,6 +36,23 @@ private final class StubProtocol: URLProtocol, @unchecked Sendable {
     override func stopLoading() {}
     override func startLoading() {
         Self.requests += 1
+        Self.logLock.lock(); Self.log.append(request); Self.logLock.unlock()
+        if let route = Self.route {
+            let step = route(request)
+            let (status, headers, body, finishes): (Int, [String: String], Data, Bool)
+            switch step {
+            case let .reply(s, h, b): (status, headers, body, finishes) = (s, h, b, true)
+            case let .partialThenHang(h, b): (status, headers, body, finishes) = (200, h, b, false)
+            }
+            let http = HTTPURLResponse(
+                url: request.url!, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers)!
+            DispatchQueue.global().asyncAfter(deadline: .now() + (finishes ? Self.delay : 0)) {
+                self.client?.urlProtocol(self, didReceive: http, cacheStoragePolicy: .notAllowed)
+                self.client?.urlProtocol(self, didLoad: body)
+                if finishes { self.client?.urlProtocolDidFinishLoading(self) }
+            }
+            return
+        }
         if Self.hang { return }
         let r = Self.response
         let http = HTTPURLResponse(
@@ -136,6 +165,219 @@ struct DownloadTests {
         #expect(GGUFFile.finish(tmp: nil, response: nil, error: lost, dest: d) != nil)
         #expect(GGUFFile.takeResumeData(for: d) == Data("r".utf8))
         #expect(GGUFFile.takeResumeData(for: d) == nil)  // used once
+    }
+
+    /// Counts calls from a @Sendable callback.
+    private final class Counter: @unchecked Sendable {
+        private let lock = NSLock()
+        private var n = 0
+        func bump() { lock.lock(); n += 1; lock.unlock() }
+        var value: Int { lock.lock(); defer { lock.unlock() }; return n }
+    }
+
+    /// Headers of a 4 MB file the server can resume (validator + ranges).
+    private let resumableHeaders = [
+        "Content-Length": "4000000", "ETag": "\"e1\"", "Accept-Ranges": "bytes",
+    ]
+
+    /// Starts a download that stalls after 100 KB and returns its resume data.
+    private func stalledResumeData(
+        for dest: URL, session: URLSession, url: URL
+    ) async throws -> Data {
+        let task = GGUFFile.download(from: url, to: dest, session: session) { _ in }
+        task.resume()
+        for _ in 0..<100 where task.countOfBytesReceived == 0 {
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        try #require(task.countOfBytesReceived > 0)
+        let data = await withCheckedContinuation { (cont: CheckedContinuation<Data?, Never>) in
+            task.cancel(byProducingResumeData: { cont.resume(returning: $0) })
+        }
+        return try #require(data, "URLSession gave no resume data for the stalled download")
+    }
+
+    // An expired signed URL or bad range answers a resumed request with 403:
+    // exactly one fresh request follows and finishes the file.
+    @Test func refusedResumeStartsOneFreshRequest() async throws {
+        let d = try dest()
+        let url = URL(string: "https://example.invalid/m.gguf")!
+        let session = stubSession
+        let body = gguf(2_000)
+        StubProtocol.delay = 0
+        StubProtocol.resetLog()
+        StubProtocol.route = { req in
+            if req.value(forHTTPHeaderField: "Range") != nil {
+                return .reply(403, [:], Data("expired".utf8))
+            }
+            return StubProtocol.requestLog.count == 1
+                ? .partialThenHang(resumableHeaders, gguf(100_000))
+                : .reply(200, ["Content-Length": "\(body.count)"], body)
+        }
+        defer { StubProtocol.route = nil }
+        GGUFFile.keepResumeData(try await stalledResumeData(for: d, session: session, url: url), for: d)
+
+        let restarts = Counter()
+        let err = await withCheckedContinuation { (cont: CheckedContinuation<Error?, Never>) in
+            GGUFFile.download(from: url, to: d, session: session, onRestart: { _ in restarts.bump() }) {
+                cont.resume(returning: $0)
+            }.resume()
+        }
+        #expect(err == nil)
+        #expect(try Data(contentsOf: d) == body)
+        let log = StubProtocol.requestLog
+        #expect(log.count == 3)  // stalled first try, refused resume, one fresh request
+        #expect(log[1].value(forHTTPHeaderField: "Range") != nil)
+        #expect(log[2].value(forHTTPHeaderField: "Range") == nil)
+        #expect(restarts.value == 1)
+    }
+
+    // Only a clean 401/403/410/416 restarts: a cancelled (or failed) task never does.
+    @Test func restartNeedsARefusalWithoutAnError() {
+        func reply(_ status: Int) -> URLResponse {
+            HTTPURLResponse(url: URL(string: "https://example.invalid")!, statusCode: status,
+                            httpVersion: nil, headerFields: nil)!
+        }
+        let cancelled = NSError(domain: NSURLErrorDomain, code: NSURLErrorCancelled)
+        for status in [401, 403, 410, 416] {
+            #expect(GGUFFile.shouldRestart(response: reply(status), error: nil))
+            #expect(!GGUFFile.shouldRestart(response: reply(status), error: cancelled))
+        }
+        for status in [200, 206, 404, 500] {
+            #expect(!GGUFFile.shouldRestart(response: reply(status), error: nil))
+        }
+        #expect(!GGUFFile.shouldRestart(response: nil, error: nil))
+    }
+
+    // A refused fresh request is final: no second restart.
+    @Test func refusedFreshRequestIsNotRetried() async throws {
+        let d = try dest()
+        StubProtocol.resetLog()
+        StubProtocol.delay = 0
+        StubProtocol.route = { _ in .reply(403, [:], Data("denied".utf8)) }
+        defer { StubProtocol.route = nil }
+        let err = await withCheckedContinuation { (cont: CheckedContinuation<Error?, Never>) in
+            GGUFFile.download(
+                from: URL(string: "https://example.invalid/m.gguf")!, to: d, session: stubSession
+            ) { cont.resume(returning: $0) }.resume()
+        }
+        #expect(err != nil)
+        #expect(StubProtocol.requestLog.count == 1)
+    }
+
+    // One file of a multi-file model fails: the sibling stops but keeps its partial download.
+    @Test @MainActor func siblingFailureKeepsTheOtherFilesResumeData() async throws {
+        try #require(!AppPaths.dataDir.path.contains("Application Support"))
+        let model = try #require(ModelCatalog.model(id: "medgemma_4b_it"))
+        try #require(!FileManager.default.fileExists(atPath: AppPaths.modelDir(for: model).path))
+        let primary = AppPaths.modelFileURL(for: model)
+        defer {
+            model.fileURLs.forEach(GGUFFile.discardResumeData(for:))
+            try? FileManager.default.removeItem(at: AppPaths.modelDir(for: model))
+        }
+        StubProtocol.delay = 0.6  // the projector's 404 arrives after the primary's first bytes
+        StubProtocol.route = { req in
+            req.url!.absoluteString.contains("mmproj")
+                ? .reply(404, [:], Data("missing".utf8))
+                : .partialThenHang(resumableHeaders, gguf(100_000))
+        }
+        defer { StubProtocol.route = nil }
+        let downloader = ModelDownloader(session: stubSession)
+        downloader.start(model, store: ModelStore())
+        for _ in 0..<250 where downloader.isDownloading(model) {
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        #expect(downloader.errorByID[model.id] != nil)
+        var kept: Data?
+        for _ in 0..<100 where kept == nil {  // the callback lands a moment after the cancel
+            kept = GGUFFile.takeResumeData(for: primary)
+            if kept == nil { try await Task.sleep(nanoseconds: 20_000_000) }
+        }
+        #expect(kept != nil)
+    }
+
+    @Test @MainActor func cancelAndDeleteClearResumeData() throws {
+        try #require(!AppPaths.dataDir.path.contains("Application Support"))
+        let model = try #require(ModelCatalog.model(id: "gpt_oss_20b"))  // not the default
+        let file = AppPaths.modelFileURL(for: model)
+        try #require(!FileManager.default.fileExists(atPath: AppPaths.modelDir(for: model).path))
+        defer { try? FileManager.default.removeItem(at: AppPaths.modelDir(for: model)) }
+
+        GGUFFile.keepResumeData(Data("r".utf8), for: file)
+        ModelDownloader(session: stubSession).cancel(model)
+        #expect(GGUFFile.takeResumeData(for: file) == nil)
+
+        try FileManager.default.createDirectory(
+            at: AppPaths.modelDir(for: model), withIntermediateDirectories: true)
+        try gguf(GGUFFile.minBytes).write(to: file)
+        let store = ModelStore()
+        GGUFFile.keepResumeData(Data("r".utf8), for: file)
+        store.delete(model)
+        #expect(GGUFFile.takeResumeData(for: file) == nil)
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+    }
+
+    /// Resume data naming `name` as URLSession's partial file.
+    private func resumeData(naming name: String) -> Data {
+        let archiver = NSKeyedArchiver(requiringSecureCoding: false)
+        archiver.encode(["NSURLSessionResumeInfoTempFileName": name], forKey: "NSKeyedArchiveRootObjectKey")
+        archiver.finishEncoding()
+        return archiver.encodedData
+    }
+
+    // The name comes from a stored blob: anything but a plain CFNetworkDownload_* file in tmp is refused.
+    @Test func partialFileNameFailsClosed() {
+        for name in ["", ".", "..", "../..", "CFNetworkDownload_/../x", "sub/CFNetworkDownload_a", "/etc/hosts", "other.tmp"] {
+            #expect(GGUFFile.partialFile(in: resumeData(naming: name)) == nil, "accepted \"\(name)\"")
+        }
+        #expect(GGUFFile.partialFile(in: Data("junk".utf8)) == nil)
+        let ok = GGUFFile.partialFile(in: resumeData(naming: "CFNetworkDownload_abc.tmp"))
+        #expect(ok?.lastPathComponent == "CFNetworkDownload_abc.tmp")
+    }
+
+    // Symlinks and directories are left alone; only a plain file is removed.
+    @Test func discardRemovesOnlyAPlainPartialFile() throws {
+        let d = try dest()
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory
+        let target = dir.appendingPathComponent("precious.txt")
+        try Data("keep".utf8).write(to: target)
+        let link = tmp.appendingPathComponent("CFNetworkDownload_link-\(UUID().uuidString).tmp")
+        try fm.createSymbolicLink(at: link, withDestinationURL: target)
+        let folder = tmp.appendingPathComponent("CFNetworkDownload_dir-\(UUID().uuidString)")
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        let inner = folder.appendingPathComponent("inner.txt")
+        try Data("keep".utf8).write(to: inner)
+        let plain = tmp.appendingPathComponent("CFNetworkDownload_plain-\(UUID().uuidString).tmp")
+        try Data("x".utf8).write(to: plain)
+        defer { [link, folder, plain].forEach { try? fm.removeItem(at: $0) } }
+
+        for victim in [link, folder] {
+            GGUFFile.keepResumeData(resumeData(naming: victim.lastPathComponent), for: d)
+            GGUFFile.discardResumeData(for: d)
+        }
+        #expect((try? fm.destinationOfSymbolicLink(atPath: link.path)) != nil)  // link still there
+        #expect(fm.fileExists(atPath: target.path))
+        #expect(fm.fileExists(atPath: inner.path))
+        GGUFFile.keepResumeData(resumeData(naming: plain.lastPathComponent), for: d)
+        GGUFFile.discardResumeData(for: d)
+        #expect(!fm.fileExists(atPath: plain.path))
+    }
+
+    // Dropping resume data also removes the partial file URLSession left in tmp.
+    @Test func discardingResumeDataRemovesThePartialFile() async throws {
+        let d = try dest()
+        let url = URL(string: "https://example.invalid/m.gguf")!
+        StubProtocol.delay = 0
+        StubProtocol.resetLog()
+        StubProtocol.route = { _ in .partialThenHang(resumableHeaders, gguf(100_000)) }
+        defer { StubProtocol.route = nil }
+        let data = try await stalledResumeData(for: d, session: stubSession, url: url)
+        let partial = try #require(GGUFFile.partialFile(in: data))
+        #expect(FileManager.default.fileExists(atPath: partial.path))
+        GGUFFile.keepResumeData(data, for: d)
+        GGUFFile.discardResumeData(for: d)
+        #expect(!FileManager.default.fileExists(atPath: partial.path))
+        #expect(GGUFFile.takeResumeData(for: d) == nil)
     }
 
     @Test func isValidNeedsMagicAndSize() throws {
