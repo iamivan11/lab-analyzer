@@ -31,11 +31,12 @@ final class Embedder {
 
     private(set) var state: State = .idle
 
-    // Nemotron-3-Embed-1B, Q8_0 (1,220,292,704 bytes, 2048-d). Stored under
+    // Nemotron-3-Embed-1B, Q8_0 (2048-d). Stored under
     // models/Embeddings/. The id is saved in the index: vectors from another
     // embedder are not comparable.
     nonisolated static let modelID = "nemotron-3-embed-1b-q8_0"
     private nonisolated static let fileName = modelID + ".gguf"
+    private nonisolated static let fileBytes = 1_220_292_704
     private let repoID = "iamivan11/Nemotron-3-Embed-1B-GGUF"
 
     private var process: Process?
@@ -64,7 +65,7 @@ final class Embedder {
         }
     }
 
-    var isInstalled: Bool { GGUFFile.isValid(modelURL) }
+    var isInstalled: Bool { GGUFFile.isValid(modelURL, bytes: Self.fileBytes) }
 
     // MARK: Public
 

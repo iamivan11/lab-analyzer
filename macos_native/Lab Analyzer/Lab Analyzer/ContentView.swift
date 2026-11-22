@@ -24,6 +24,7 @@ struct RootView: View {
     @Environment(ModelStore.self) private var modelStore
     @Environment(LlamaServer.self) private var server
     @Environment(SettingsStore.self) private var settings
+    @Environment(Embedder.self) private var embedder
 
     var body: some View {
         Group {
@@ -37,8 +38,12 @@ struct RootView: View {
         }
         .onChange(of: security.isLocked) { _, locked in
             documentStore.reloadParsed()  // locked: drops the cached plaintext
-            if !locked { reloadStores() }
+            if !locked {
+                reloadStores()
+                Task { await warmIndex() }
+            }
         }
+        .task { await warmIndex() }  // launch (unlocked)
         // Launch auto-load; re-runs once unlocked / onboarded.
         .task(id: security.isLocked || !appState.onboardingComplete) {
             guard let model = ModelStore.autoLoadModel(
@@ -49,6 +54,17 @@ struct RootView: View {
             ) else { return }
             await modelStore.load(model, on: server, contextSize: settings.contextSize)
         }
+    }
+
+    /// A missing or discarded index (new embedder) would make the first chat send wait
+    /// for the model download and a full re-embed: start both now. The Documents
+    /// banner shows the progress.
+    private func warmIndex() async {
+        guard !security.isLocked, appState.onboardingComplete else { return }
+        let docs = documentStore.parsedDocuments
+        guard !docs.isEmpty else { return }
+        embedder.ensureDownloaded()
+        await documentIndex.sync(documents: docs, embedder: embedder)
     }
 
     private func reloadStores() {

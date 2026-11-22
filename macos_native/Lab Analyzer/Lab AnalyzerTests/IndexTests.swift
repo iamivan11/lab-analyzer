@@ -239,6 +239,21 @@ struct IndexTests {
         #expect(SecureFile.read(indexFile) == nil)
     }
 
+    @Test func lockedIndexFileIsNeverDeletedAtLoad() async throws {
+        let index = try freshIndex()
+        defer { index.clear() }
+        let saved = DocumentIndex.Saved(chunks: [IndexedChunk(source: "a.pdf", text: "alpha", vector: [1, 0])])
+        SecureFile.sessionKey = Data(repeating: 7, count: 32)  // no await while set: other suites share it
+        SecureFile.write(try JSONEncoder().encode(saved), to: indexFile)
+        SecureFile.sessionKey = nil
+        #expect(SecureFile.read(indexFile) == nil)  // locked: unreadable
+
+        let reopened = DocumentIndex()
+        try await Task.sleep(nanoseconds: 300_000_000)  // let its load run
+        #expect(FileManager.default.fileExists(atPath: indexFile.path))
+        #expect(reopened.isEmpty)
+    }
+
     @Test func embeddingServerGetsPoolingAndMatchingContextFlags() {
         let args = Embedder.serverArguments(model: "m.gguf", port: 1234)
         #expect(args.contains("--embeddings"))

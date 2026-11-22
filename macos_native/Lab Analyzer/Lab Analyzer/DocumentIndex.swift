@@ -387,8 +387,15 @@ final class DocumentIndex {
     private static func chunk(_ text: String, size: Int, overlap: Int) -> [String] {
         // Words over `size` are cut, so a chunk stays under size + overlap + 1 characters
         // (far below the embedder's 4096-token input limit).
-        let words = text.split(whereSeparator: \.isWhitespace).flatMap { word in
-            stride(from: 0, to: word.count, by: size).map { String(word.dropFirst($0).prefix(size)) }
+        let words = text.split(whereSeparator: \.isWhitespace).flatMap { word -> [String] in
+            var pieces: [String] = []
+            var start = word.startIndex
+            while start < word.endIndex {
+                let end = word.index(start, offsetBy: size, limitedBy: word.endIndex) ?? word.endIndex
+                pieces.append(String(word[start..<end]))
+                start = end
+            }
+            return pieces
         }
         guard !words.isEmpty else { return [] }
         var chunks: [String] = []

@@ -210,6 +210,11 @@ nonisolated enum GGUFFile {
         size(of: url) >= minBytes && hasMagic(url)
     }
 
+    /// Installed-check for a model of known size.
+    static func isValid(_ url: URL, bytes: Int) -> Bool {
+        size(of: url) == bytes && isValid(url)
+    }
+
     // Resume data of downloads that died on a network error, by destination
     // path. In memory only: a relaunch starts over. The data points at
     // URLSession's partial file in tmp, which the system cleans up.
