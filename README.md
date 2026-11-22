@@ -1,159 +1,83 @@
 # Lab Analyzer
 
-macOS desktop app for analyzing medical lab reports with local LLMs.
+Native macOS app that analyzes medical lab reports with local language models. Everything runs on your Mac. No data leaves the device.
 
-The app is built for private, on-device processing: profile data, medical documents, chats, generated reports, biomarkers are stored locally.
+Lab Analyzer is not a medical device. Ask a doctor about your results.
 
 ## Features
 
-- **My Profile**: stores basic user context used in prompts.
+- **Parsing**: converts PDF, PNG and JPEG reports into text with a local vision model.
+- **Chat**: answers questions about your documents. The app retrieves the relevant passages first.
+- **Trends**: extracts numeric biomarkers and plots them over time.
+- **Health report**: writes a summary of your history that you can show to your doctor.
 
-  ![My Profile](demo/my_profile.png)
+## Requirements
 
-- **Models**: downloads and runs supported local LLMs.
+- Apple Silicon Mac
+- macOS 14 or later
+- Xcode 16 or later (to build from source)
+- CMake (to build the runtime)
 
-  ![Models](demo/models_mymodels.png)
+## Build
 
-- **Medical Documents**: allows for PDF, PNG, and JPEG reports to be uploaded and saves them in a LLM-understandable format locally on your device.
+Build the inference runtime once. The script downloads a pinned llama.cpp source and builds a static `llama-server` into `macos_native/Lab Analyzer/LlamaRuntime/`.
 
-  ![Medical Documents](demo/medical_documents.png)
+```bash
+macos_native/scripts/build-llama-runtime.sh
+```
 
-- **Chat with Documents**: retrieves relevant data from your uploaded documents and answers questions with the local model.
+Then open the project in Xcode and run it:
 
-  ![Chat with Documents](demo/chat_with_documents.png)
+```bash
+open "macos_native/Lab Analyzer/Lab Analyzer.xcodeproj"
+```
 
-- **Health Report**: generates a concise medical summary report from parsed documents. Helpful for getting your doctor acquainted with your medical history.
+Or build from the command line:
 
-  ![Health Report](demo/health_report.png)
+```bash
+cd "macos_native/Lab Analyzer"
+xcodebuild -project "Lab Analyzer.xcodeproj" -scheme "Lab Analyzer" -configuration Release build
+```
 
-- **Trends**: extracts numeric biomarkers and displays their dynamics over time with interactive informative charts.
+## Install the DMG
 
-  ![Trends](demo/trends.png)
+The DMG is not signed or notarized. macOS blocks the app after download.
 
-- **Settings**: provides greater control to user, including advanced privacy measures.
+1. Open the DMG and drag `Lab Analyzer.app` to `/Applications`.
+2. Remove the quarantine attribute:
 
-  ![Settings](demo/settings.png)
+   ```bash
+   xattr -dr com.apple.quarantine "/Applications/Lab Analyzer.app"
+   ```
 
-## Datasets
+3. Open the app.
 
-The open synthetic dataset used for evaluation (30 reports across 6 panels and 5 timepoints, with ground-truth biomarker values and chat Q&A pairs) is available at:
-https://drive.google.com/drive/folders/1mQY7hP6vl4UkyA5q8l4BlnCi0QMSXxhn?usp=sharing
+## Data and privacy
 
-## Local-first Approach
-
-### LLMs
-
-- Runtime: llama.cpp `llama-server`, bundled in `bin/` (no external service).
-- Acceleration: Metal on Apple Silicon, CPU fallback on Intel Macs.
-- Downloads: restricted to a curated allowlist of HuggingFace repos; anything else is refused.
-- Vision: multimodal models add an `mmproj` projector to parse report images.
-- Supported models (GGUF, `Q4_K_M`):
-  - `Qwen3.5-9B` — vision, ~6.6 GB — default chat model
-  - `Qwen3.6-35B-A3B` — vision, ~23 GB — selectable as chat default
-  - `GPT-OSS-20B` — text-only, ~11.6 GB
-  - `MedGemma-4B-IT` — vision, ~2.5 GB — document parsing
-
-### RAG
-
-- Embedding model: `jinaai/jina-embeddings-v5-text-small`
-- Chunk size: `500`
-- Chunk overlap: `100`
-- Retrieval count: `top_k = 15`
-- Stored metadata per chunk:
-  - `source`
-  - `report_date`
-  - `report_type`
-  - `chunk_index`
-- Retrieved chunks are compressed before final answer generation.
-
-### User Data
-
-Runtime data is stored outside the repository:
+The app stores all data in:
 
 ```text
 ~/Library/Application Support/Lab Analyzer/
-  models/
-  documents/
-  parsing_output/
-  filtering_output/
-  reports/
-  logs/
-  settings.json
-  profile.json
 ```
 
-## Setup
+- Models, documents, parsed text, chats, reports and settings stay in this folder.
+- Inference runs in a local `llama-server` process on `127.0.0.1`.
+- The app uses the network only to download models.
+- You can protect your data with a password. The app then encrypts the files with AES-256-GCM.
 
-### Requirements
-
-- macOS 13.0 (Ventura) or newer
-- Apple Silicon (Metal acceleration) or Intel Mac (CPU fallback)
-- Python 3.12+
-- [uv](https://docs.astral.sh/uv/) package manager
-
-### Installation
-
-```bash
-uv sync                                                    # create env + install deps
-uv run lab-analyzer                                        # run the app from source
-./.venv/bin/python lab_analyzer/main.py  # alternative: run directly
-```
-
-## Tests
-
-```bash
-./.venv/bin/python -m pytest
-```
-
-## Build macOS App
-
-```bash
-packaging/build_macos.sh
-```
-
-Output: `dist/Lab Analyzer.dmg`.
-
-The DMG is not notarized, so macOS Gatekeeper may warn external users.
-
-### macOS refuses to open the app ("damaged" / "cannot be opened")
-
-Because the DMG isn't notarized, macOS quarantines the `.app` on download and Gatekeeper refuses to launch it. After dragging `Lab Analyzer.app` into `/Applications`, strip the quarantine attribute:
-
-```bash
-xattr -dr com.apple.quarantine "/Applications/Lab Analyzer.app"
-```
-
-Then open the app normally.
-
-## Structure
+## Project layout
 
 ```text
 .
-├── lab_analyzer/   # main package
-│   ├── main.py                       #   app entrypoint
-│   ├── config/                       #   paths, model catalog, typed settings
-│   ├── core/                         #   non-UI logic: RAG, LLM/VLM, biomarkers, security
-│   └── ui/                           #   PySide6 screens (chat, documents, models, biomarkers)
-├── assets/                           # in-app icons + macOS bundle icon
-├── bin/                              # bundled llama-server binary + dylibs
-├── packaging/                        # macOS PyInstaller spec + build script
-├── eval/                             # evaluation datasets
-├── tests/                            # automated tests
-└── report/                           # thesis/report sources
+├── macos_native/
+│   ├── scripts/build-llama-runtime.sh   # builds the static llama-server
+│   └── Lab Analyzer/
+│       ├── Lab Analyzer.xcodeproj
+│       ├── Lab Analyzer/                # app sources (SwiftUI)
+│       ├── Lab AnalyzerTests/           # unit tests
+│       └── Lab AnalyzerUITests/         # UI tests
+├── assets/                              # logo and icons
+└── LICENSE
 ```
 
-## Tech Stack
-
-The stack favors fully local, on-device inference — each concern handled by a focused tool.
-
-| Layer            | Choice                           | Why this over alternatives                                |
-| ---------------- | -------------------------------- | --------------------------------------------------------- |
-| Language         | **Python 3.12**                  | Mature ML/PDF ecosystem; matches the bundled tooling      |
-| Desktop UI       | **PySide6 (Qt)**                 | Native widgets; QThread keeps inference off the UI thread |
-| LLM/VLM runtime  | **llama.cpp `llama-server`**     | Local GGUF inference with Metal acceleration, no cloud    |
-| Models           | **GGUF**                         | Quantized models that run fully on-device                 |
-| Vector DB        | **ChromaDB**                     | Embedded, serverless, local persistence                   |
-| Embeddings       | **sentence-transformers · Jina** | On-device chunk embeddings                                |
-| Config/settings  | **pydantic**                     | Typed validation of settings/config                       |
-| Packaging        | **PyInstaller**                  | Self-contained macOS `.app`/`.dmg`                        |
-| Env & deps       | **uv**                           | Fast installs with a real lockfile                        |
+The earlier Python/PySide6 version (4.1.1) is available in the git history and in the v4.1.1 GitHub release.
