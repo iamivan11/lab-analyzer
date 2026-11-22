@@ -1,0 +1,212 @@
+//
+//  ModelsView.swift
+//  Lab Analyzer
+//
+//  Models section: two tabs — "Installed" (Load/Unload/Delete)
+//  and "Download" (catalog: install with progress). Uses the same native
+//  grouped Form pattern as the Profile section for a consistent look.
+//
+
+import SwiftUI
+
+struct ModelsView: View {
+    @Environment(ModelStore.self) private var store
+    @Environment(ModelDownloader.self) private var downloader
+    @Environment(LlamaServer.self) private var server
+    @Environment(SettingsStore.self) private var settings
+    @Environment(LLMGate.self) private var gate
+    @State private var tab: Tab = .myModels
+
+    enum Tab: String, CaseIterable, Identifiable {
+        case myModels = "Installed"
+        case download = "Download"
+        var id: String { rawValue }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Picker("", selection: $tab) {
+                ForEach(Tab.allCases) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 20)
+            .padding(.top, 18)
+
+            Form {
+                switch tab {
+                case .myModels: myModels
+                case .download: downloadCatalog
+                }
+            }
+            .formStyle(.grouped)
+        }
+        .frame(maxWidth: 620)
+        .frame(maxWidth: .infinity)
+    }
+
+    // MARK: My Models
+
+    private var installed: [ApprovedModel] {
+        ModelCatalog.all.filter { store.isInstalled($0) }
+    }
+
+    @ViewBuilder
+    private var myModels: some View {
+        Section {
+            ForEach(installed) { model in
+                row(title: model.displayName, subtitle: loadSubtitle(for: model)) {
+                    loadControl(for: model)
+                    deleteButton(for: model)
+                }
+            }
+        }
+    }
+
+    private func loadSubtitle(for model: ApprovedModel) -> String? {
+        if store.isLoaded(model), case .failed(let msg) = server.status { return msg }
+        return nil
+    }
+
+    @ViewBuilder
+    private func loadControl(for model: ApprovedModel) -> some View {
+        if store.isLoaded(model) {
+            Button("Unload") {
+                server.stop()
+                store.setLoaded(nil)
+            }
+            .disabled(store.isLoading || gate.isBusy)
+        } else if store.loadingID == model.id {
+            ProgressView().controlSize(.small)
+        } else {
+            Button("Load") { load(model) }
+                .disabled(store.isLoading || gate.isBusy)
+        }
+    }
+
+    private func deleteButton(for model: ApprovedModel) -> some View {
+        Button(role: .destructive) {
+            delete(model)
+        } label: {
+            Image(systemName: "minus.circle").imageScale(.large)
+        }
+        .buttonStyle(.borderless)
+        .tint(.red)
+        // Deleting the loaded model swaps to the default, which would pull
+        // the server out from under in-flight work — block while the LLM is
+        // busy, like the Python is_llm_busy gate.
+        .disabled(!store.canDelete(model) || store.isLoading || gate.isBusy)
+        .help("Delete")
+        .accessibilityLabel("Delete")
+    }
+
+    private func delete(_ model: ApprovedModel) {
+        let wasLoaded = store.isLoaded(model)
+        store.delete(model)
+        // Auto-swap to the default model when the loaded one is removed, so
+        // the app isn't left with no model (mirrors the Python auto-swap).
+        guard wasLoaded else { return }
+        server.stop()
+        store.setLoaded(nil)
+        if let def = ModelCatalog.model(id: store.defaultID), store.isInstalled(def) {
+            load(def)
+        }
+    }
+
+    private func load(_ model: ApprovedModel) {
+        guard !gate.isBusy else { return }
+        Task { await store.load(model, on: server, contextSize: settings.contextSize) }
+    }
+
+    // MARK: Download
+
+    @ViewBuilder
+    private var downloadCatalog: some View {
+        Section {
+            ForEach(ModelCatalog.all) { model in
+                row(title: model.displayName, subtitle: downloadSubtitle(for: model)) {
+                    downloadAction(for: model)
+                }
+            }
+        }
+    }
+
+    private func downloadSubtitle(for model: ApprovedModel) -> String? {
+        if let error = downloader.errorByID[model.id] {
+            return error
+        }
+        return byteString(model.downloadSizeBytes)
+    }
+
+    @ViewBuilder
+    private func downloadAction(for model: ApprovedModel) -> some View {
+        if store.isInstalled(model) {
+            Button {} label: {
+                Image(systemName: "arrow.down.circle").imageScale(.large)
+            }
+            .buttonStyle(.borderless)
+            .disabled(true)
+            .help("Installed")
+            .accessibilityLabel("Installed")
+        } else if let progress = downloader.progressByID[model.id] {
+            ProgressView(value: progress)
+                .progressViewStyle(.linear)
+                .frame(width: 110)
+            Text("\(Int(progress * 100))%")
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+            Button(role: .destructive) {
+                downloader.cancel(model)
+            } label: {
+                Image(systemName: "xmark.circle").imageScale(.large)
+            }
+            .buttonStyle(.borderless)
+            .help("Cancel")
+            .accessibilityLabel("Cancel")
+        } else {
+            Button {
+                downloader.start(model, store: store)
+            } label: {
+                Image(systemName: "arrow.down.circle").imageScale(.large)
+            }
+            .buttonStyle(.borderless)
+            .help("Download")
+            .accessibilityLabel("Download")
+        }
+    }
+
+    // MARK: Row
+
+    /// A grouped-Form row: title + optional subtitle on the left, an
+    /// action cluster (trailing closure) on the right.
+    @ViewBuilder
+    private func row<Trailing: View>(
+        title: String, subtitle: String?,
+        @ViewBuilder trailing: () -> Trailing
+    ) -> some View {
+        HStack(alignment: .center, spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                if let subtitle {
+                    Text(subtitle).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Spacer()
+            trailing()
+        }
+    }
+
+    private func byteString(_ bytes: Int64) -> String {
+        ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+    }
+}
+
+#Preview {
+    ModelsView()
+        .environment(ModelStore())
+        .environment(ModelDownloader())
+        .environment(LlamaServer())
+        .environment(SettingsStore())
+        .environment(LLMGate())
+}

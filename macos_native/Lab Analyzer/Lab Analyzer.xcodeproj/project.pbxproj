@@ -1,0 +1,593 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXContainerItemProxy section */
+		2CE7AF522FD17E2A00F1E4EF /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 2CE7AF3C2FD17E2900F1E4EF /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 2CE7AF432FD17E2900F1E4EF;
+			remoteInfo = "Lab Analyzer";
+		};
+		2CE7AF5C2FD17E2A00F1E4EF /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 2CE7AF3C2FD17E2900F1E4EF /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 2CE7AF432FD17E2900F1E4EF;
+			remoteInfo = "Lab Analyzer";
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		2CE7AF442FD17E2900F1E4EF /* Lab Analyzer.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Lab Analyzer.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		2CE7AF512FD17E2A00F1E4EF /* Lab AnalyzerTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = "Lab AnalyzerTests.xctest"; sourceTree = BUILT_PRODUCTS_DIR; };
+		2CE7AF5B2FD17E2A00F1E4EF /* Lab AnalyzerUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = "Lab AnalyzerUITests.xctest"; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		2CE7AF462FD17E2900F1E4EF /* Lab Analyzer */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = "Lab Analyzer";
+			sourceTree = "<group>";
+		};
+		2CE7AF542FD17E2A00F1E4EF /* Lab AnalyzerTests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = "Lab AnalyzerTests";
+			sourceTree = "<group>";
+		};
+		2CE7AF5E2FD17E2A00F1E4EF /* Lab AnalyzerUITests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = "Lab AnalyzerUITests";
+			sourceTree = "<group>";
+		};
+/* End PBXFileSystemSynchronizedRootGroup section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		2CE7AF412FD17E2900F1E4EF /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		2CE7AF4E2FD17E2A00F1E4EF /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		2CE7AF582FD17E2A00F1E4EF /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		2CE7AF3B2FD17E2900F1E4EF = {
+			isa = PBXGroup;
+			children = (
+				2CE7AF462FD17E2900F1E4EF /* Lab Analyzer */,
+				2CE7AF542FD17E2A00F1E4EF /* Lab AnalyzerTests */,
+				2CE7AF5E2FD17E2A00F1E4EF /* Lab AnalyzerUITests */,
+				2CE7AF452FD17E2900F1E4EF /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		2CE7AF452FD17E2900F1E4EF /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				2CE7AF442FD17E2900F1E4EF /* Lab Analyzer.app */,
+				2CE7AF512FD17E2A00F1E4EF /* Lab AnalyzerTests.xctest */,
+				2CE7AF5B2FD17E2A00F1E4EF /* Lab AnalyzerUITests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		2CE7AF432FD17E2900F1E4EF /* Lab Analyzer */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 2CE7AF652FD17E2A00F1E4EF /* Build configuration list for PBXNativeTarget "Lab Analyzer" */;
+			buildPhases = (
+				2CE7AF402FD17E2900F1E4EF /* Sources */,
+				2CE7AF412FD17E2900F1E4EF /* Frameworks */,
+				2CE7AF422FD17E2900F1E4EF /* Resources */,
+				2CE7AFA10000000000000001 /* Bundle llama runtime */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				2CE7AF462FD17E2900F1E4EF /* Lab Analyzer */,
+			);
+			name = "Lab Analyzer";
+			packageProductDependencies = (
+			);
+			productName = "Lab Analyzer";
+			productReference = 2CE7AF442FD17E2900F1E4EF /* Lab Analyzer.app */;
+			productType = "com.apple.product-type.application";
+		};
+		2CE7AF502FD17E2A00F1E4EF /* Lab AnalyzerTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 2CE7AF682FD17E2A00F1E4EF /* Build configuration list for PBXNativeTarget "Lab AnalyzerTests" */;
+			buildPhases = (
+				2CE7AF4D2FD17E2A00F1E4EF /* Sources */,
+				2CE7AF4E2FD17E2A00F1E4EF /* Frameworks */,
+				2CE7AF4F2FD17E2A00F1E4EF /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				2CE7AF532FD17E2A00F1E4EF /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				2CE7AF542FD17E2A00F1E4EF /* Lab AnalyzerTests */,
+			);
+			name = "Lab AnalyzerTests";
+			packageProductDependencies = (
+			);
+			productName = "Lab AnalyzerTests";
+			productReference = 2CE7AF512FD17E2A00F1E4EF /* Lab AnalyzerTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		2CE7AF5A2FD17E2A00F1E4EF /* Lab AnalyzerUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 2CE7AF6B2FD17E2A00F1E4EF /* Build configuration list for PBXNativeTarget "Lab AnalyzerUITests" */;
+			buildPhases = (
+				2CE7AF572FD17E2A00F1E4EF /* Sources */,
+				2CE7AF582FD17E2A00F1E4EF /* Frameworks */,
+				2CE7AF592FD17E2A00F1E4EF /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				2CE7AF5D2FD17E2A00F1E4EF /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				2CE7AF5E2FD17E2A00F1E4EF /* Lab AnalyzerUITests */,
+			);
+			name = "Lab AnalyzerUITests";
+			packageProductDependencies = (
+			);
+			productName = "Lab AnalyzerUITests";
+			productReference = 2CE7AF5B2FD17E2A00F1E4EF /* Lab AnalyzerUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		2CE7AF3C2FD17E2900F1E4EF /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 2650;
+				LastUpgradeCheck = 2650;
+				TargetAttributes = {
+					2CE7AF432FD17E2900F1E4EF = {
+						CreatedOnToolsVersion = 26.5;
+					};
+					2CE7AF502FD17E2A00F1E4EF = {
+						CreatedOnToolsVersion = 26.5;
+						TestTargetID = 2CE7AF432FD17E2900F1E4EF;
+					};
+					2CE7AF5A2FD17E2A00F1E4EF = {
+						CreatedOnToolsVersion = 26.5;
+						TestTargetID = 2CE7AF432FD17E2900F1E4EF;
+					};
+				};
+			};
+			buildConfigurationList = 2CE7AF3F2FD17E2900F1E4EF /* Build configuration list for PBXProject "Lab Analyzer" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = 2CE7AF3B2FD17E2900F1E4EF;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 2CE7AF452FD17E2900F1E4EF /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				2CE7AF432FD17E2900F1E4EF /* Lab Analyzer */,
+				2CE7AF502FD17E2A00F1E4EF /* Lab AnalyzerTests */,
+				2CE7AF5A2FD17E2A00F1E4EF /* Lab AnalyzerUITests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		2CE7AF422FD17E2900F1E4EF /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		2CE7AF4F2FD17E2A00F1E4EF /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		2CE7AF592FD17E2A00F1E4EF /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		2CE7AFA10000000000000001 /* Bundle llama runtime */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+				"$(SRCROOT)/LlamaRuntime/llama-server",
+			);
+			name = "Bundle llama runtime";
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Helpers/llama-server",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -e\nDEST=\"${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Helpers\"\nrm -rf \"$DEST\"\nmkdir -p \"$DEST\"\ncp \"${SRCROOT}/LlamaRuntime/llama-server\" \"$DEST/llama-server\"\nID=\"${EXPANDED_CODE_SIGN_IDENTITY:--}\"\nif [ \"$ID\" = \"-\" ]; then TS=--timestamp=none; else TS=--timestamp; fi\ncodesign --force --options runtime $TS --identifier local.lab-analyzer.llama-server --sign \"$ID\" \"$DEST/llama-server\"\n";
+		};
+/* End PBXShellScriptBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		2CE7AF402FD17E2900F1E4EF /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		2CE7AF4D2FD17E2A00F1E4EF /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		2CE7AF572FD17E2A00F1E4EF /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		2CE7AF532FD17E2A00F1E4EF /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 2CE7AF432FD17E2900F1E4EF /* Lab Analyzer */;
+			targetProxy = 2CE7AF522FD17E2A00F1E4EF /* PBXContainerItemProxy */;
+		};
+		2CE7AF5D2FD17E2A00F1E4EF /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 2CE7AF432FD17E2900F1E4EF /* Lab Analyzer */;
+			targetProxy = 2CE7AF5C2FD17E2A00F1E4EF /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		2CE7AF632FD17E2A00F1E4EF /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"DEBUG=1",
+					"$(inherited)",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				ARCHS = arm64;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = macosx;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		2CE7AF642FD17E2A00F1E4EF /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				ARCHS = arm64;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				SDKROOT = macosx;
+				SWIFT_COMPILATION_MODE = wholemodule;
+			};
+			name = Release;
+		};
+		2CE7AF662FD17E2A00F1E4EF /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_APP_SANDBOX = NO;
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_PREVIEWS = YES;
+				ENABLE_USER_SELECTED_FILES = readonly;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MARKETING_VERSION = 5.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = local.lab-analyzer;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				REGISTER_APP_GROUPS = YES;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		2CE7AF672FD17E2A00F1E4EF /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_APP_SANDBOX = NO;
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_PREVIEWS = YES;
+				ENABLE_USER_SELECTED_FILES = readonly;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MARKETING_VERSION = 5.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = local.lab-analyzer;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				REGISTER_APP_GROUPS = YES;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		2CE7AF692FD17E2A00F1E4EF /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MARKETING_VERSION = 5.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = local.lab-analyzer.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				STRING_CATALOG_GENERATE_SYMBOLS = NO;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Lab Analyzer.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Lab Analyzer";
+			};
+			name = Debug;
+		};
+		2CE7AF6A2FD17E2A00F1E4EF /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MARKETING_VERSION = 5.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = local.lab-analyzer.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				STRING_CATALOG_GENERATE_SYMBOLS = NO;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Lab Analyzer.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Lab Analyzer";
+			};
+			name = Release;
+		};
+		2CE7AF6C2FD17E2A00F1E4EF /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 5.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = local.lab-analyzer.uitests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				STRING_CATALOG_GENERATE_SYMBOLS = NO;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TEST_TARGET_NAME = "Lab Analyzer";
+			};
+			name = Debug;
+		};
+		2CE7AF6D2FD17E2A00F1E4EF /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 5.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = local.lab-analyzer.uitests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				STRING_CATALOG_GENERATE_SYMBOLS = NO;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TEST_TARGET_NAME = "Lab Analyzer";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		2CE7AF3F2FD17E2900F1E4EF /* Build configuration list for PBXProject "Lab Analyzer" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				2CE7AF632FD17E2A00F1E4EF /* Debug */,
+				2CE7AF642FD17E2A00F1E4EF /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		2CE7AF652FD17E2A00F1E4EF /* Build configuration list for PBXNativeTarget "Lab Analyzer" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				2CE7AF662FD17E2A00F1E4EF /* Debug */,
+				2CE7AF672FD17E2A00F1E4EF /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		2CE7AF682FD17E2A00F1E4EF /* Build configuration list for PBXNativeTarget "Lab AnalyzerTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				2CE7AF692FD17E2A00F1E4EF /* Debug */,
+				2CE7AF6A2FD17E2A00F1E4EF /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		2CE7AF6B2FD17E2A00F1E4EF /* Build configuration list for PBXNativeTarget "Lab AnalyzerUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				2CE7AF6C2FD17E2A00F1E4EF /* Debug */,
+				2CE7AF6D2FD17E2A00F1E4EF /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 2CE7AF3C2FD17E2900F1E4EF /* Project object */;
+}
