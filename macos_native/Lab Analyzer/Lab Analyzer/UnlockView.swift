@@ -18,9 +18,6 @@ struct UnlockView: View {
     var body: some View {
         VStack(spacing: 16) {
             Image(systemName: "lock.shield").font(.system(size: 52)).foregroundStyle(.tint)
-            Text("Lab Analyzer is locked").font(.title2.weight(.semibold))
-            Text("Enter your password to unlock your data.")
-                .foregroundStyle(.secondary)
 
             SecureField("Password", text: $password)
                 .textFieldStyle(.roundedBorder)

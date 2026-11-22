@@ -21,6 +21,7 @@ struct HealthReportView: View {
     @Environment(LLMGate.self) private var gate
 
     @State private var exporting = false
+    @State private var confirmDelete = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -28,7 +29,11 @@ struct HealthReportView: View {
             Divider()
             content
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .confirmationDialog("Delete report?", isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button("Delete", role: .destructive) { report.delete() }
+            Button("Cancel", role: .cancel) {}
+        }
         .fileExporter(
             isPresented: $exporting,
             document: PDFDocumentFile(data: PDFRenderer.pdf(fromMarkdown: report.markdown)),
@@ -40,31 +45,39 @@ struct HealthReportView: View {
     // MARK: Toolbar
 
     private var toolbar: some View {
+        VStack(spacing: 8) {
+            buttons
+            if server.baseURL == nil {
+                Text("No model loaded").font(.callout).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 14)
+    }
+
+    private var buttons: some View {
         HStack(spacing: 8) {
-            Button { generate() } label: { Text("Generate").frame(width: 80) }
-                .buttonStyle(.borderedProminent)
-                .disabled(!canGenerate)
-
-            Button { refresh() } label: { Text("Refresh").frame(width: 80) }
-                .disabled(!canRefresh)
-                .help("Update the report with documents added since it was generated")
-
             if report.isGenerating {
-                Button("Cancel", role: .destructive) { report.cancel() }
+                Button(role: .destructive) { report.cancel() } label: {
+                    Text("Cancel").frame(maxWidth: .infinity)
+                }
+            } else {
+                Button { generate() } label: { Text("Generate").frame(maxWidth: .infinity) }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(!canGenerate)
             }
 
-            Spacer()
+            Button { refresh() } label: { Text("Refresh").frame(maxWidth: .infinity) }
+                .disabled(!canRefresh)
 
-            Button { exporting = true } label: { Text("Download").frame(width: 80) }
+            Button { exporting = true } label: { Text("Download").frame(maxWidth: .infinity) }
                 .disabled(!report.hasReport || report.isGenerating)
-            Button(role: .destructive) { report.delete() } label: {
-                Text("Delete").frame(width: 80)
+            Button(role: .destructive) { confirmDelete = true } label: {
+                Text("Delete").frame(maxWidth: .infinity)
             }
             .tint(.red)
             .disabled(!report.hasReport || report.isGenerating)
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 14)
     }
 
     private var canGenerate: Bool {
@@ -87,7 +100,7 @@ struct HealthReportView: View {
         case .failed(let message):
             status("Error: \(message)", systemImage: "exclamationmark.triangle")
         case .idle where report.markdown.isEmpty:
-            emptyState
+            EmptyView()
         default:
             reportScroll
         }
@@ -97,8 +110,7 @@ struct HealthReportView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 if report.leftOut > 0 {
-                    Text("\(report.leftOut) \(report.leftOut == 1 ? "document" : "documents") "
-                         + "left out: not enough context window.")
+                    Text("\(report.leftOut) \(report.leftOut == 1 ? "document" : "documents") left out: context too small")
                         .foregroundStyle(.secondary)
                 }
                 Text(rendered(report.markdown)).textSelection(.enabled)
@@ -106,25 +118,6 @@ struct HealthReportView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(24)
         }
-    }
-
-    private var emptyState: some View {
-        VStack(spacing: 8) {
-            Image(systemName: "heart.text.square")
-                .font(.system(size: 44)).foregroundStyle(.secondary)
-            Text(hint).foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-        }
-        .frame(maxWidth: 360)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    private var hint: String {
-        if server.baseURL == nil { return "Load a model in Models first." }
-        if documents.parsedDocuments.isEmpty {
-            return "Parse at least one document (Medical Documents → Parse), then Generate."
-        }
-        return "Click Generate to synthesize a report from your parsed documents."
     }
 
     private func status(_ text: String, systemImage: String) -> some View {

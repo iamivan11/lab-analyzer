@@ -125,6 +125,8 @@ struct ChatView: View {
             .buttonStyle(.borderless)
             .menuIndicator(.hidden)
             .fixedSize()
+            .help("More")
+            .accessibilityLabel("More")
             .opacity(hoveredChat == summary.id ? 1 : 0)
         }
         .padding(.horizontal, 8)
@@ -147,40 +149,23 @@ struct ChatView: View {
                     Image(systemName: "sidebar.left").imageScale(.large)
                 }
                 .buttonStyle(.borderless)
-                .help(showSidebar ? "Hide chat list" : "Show chat list")
+                .help("Sidebar")
+                .accessibilityLabel("Sidebar")
                 Spacer()
             }
             .padding(.horizontal, 16)
             .padding(.top, 10)
 
             transcript
-            if server.baseURL == nil {
-                noModelBanner
-            }
             Divider()
             composer
         }
-    }
-
-    private var noModelBanner: some View {
-        Text("No model loaded — open Models and Load one.")
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity, alignment: .center)
-            .padding(.vertical, 6)
-            .background(.thinMaterial)
     }
 
     private var transcript: some View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
-                    if chats.messages.isEmpty {
-                        Text("Ask a question about your lab results.")
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .center)
-                            .padding(.top, 60)
-                    }
                     ForEach(chats.messages) { message in
                         MessageBubble(message: message).id(message.id)
                     }
@@ -202,14 +187,12 @@ struct ChatView: View {
                     .toggleStyle(.checkbox)
                     .font(.caption)
                     .disabled(documents.parsedDocuments.isEmpty)
-                    .help(documents.parsedDocuments.isEmpty
-                          ? "Parse documents to search them in chat"
-                          : "Include relevant excerpts from your documents")
                 Spacer()
             }
 
             HStack(alignment: .bottom, spacing: 8) {
-                TextField("Message", text: $input, axis: .vertical)
+                TextField("Message", text: $input,
+                          prompt: Text(canType ? "Message" : "No model loaded"), axis: .vertical)
                     .textFieldStyle(.roundedBorder)
                     .lineLimit(1...6)
                     .onSubmit(send)
@@ -220,12 +203,16 @@ struct ChatView: View {
                         Image(systemName: "stop.circle.fill").font(.title2)
                     }
                     .buttonStyle(.plain)
+                    .help("Stop")
+                    .accessibilityLabel("Stop")
                 } else {
                     Button(action: send) {
                         Image(systemName: "arrow.up.circle.fill").font(.title2)
                     }
                     .buttonStyle(.plain)
                     .disabled(!canSend)
+                    .help("Send")
+                    .accessibilityLabel("Send")
                 }
             }
         }

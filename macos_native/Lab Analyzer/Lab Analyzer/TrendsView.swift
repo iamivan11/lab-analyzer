@@ -17,38 +17,55 @@ struct TrendsView: View {
     @Environment(ParseController.self) private var parser
     @Environment(LLMGate.self) private var gate
 
+    @State private var confirmDeleteAll = false
+
     var body: some View {
         VStack(spacing: 0) {
             toolbar
             Divider()
             content
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .confirmationDialog("Delete all trends?", isPresented: $confirmDeleteAll, titleVisibility: .visible) {
+            Button("Delete All", role: .destructive) { store.deleteAll() }
+            Button("Cancel", role: .cancel) {}
+        }
     }
 
     // MARK: Toolbar
 
     private var toolbar: some View {
-        HStack(spacing: 8) {
-            Button("Generate") { generate() }
-                .buttonStyle(.borderedProminent)
-                .disabled(!canGenerate)
-            Button("Refresh") { refresh() }
-                .disabled(!canRefresh)
-                .help("Extract only documents added since the last run")
-            Button("Show All") { store.showAll() }
-                .disabled(store.hidden.isEmpty)
-                .help("Restore charts you've hidden")
-            if store.isBusy {
-                Button("Cancel", role: .destructive) { store.cancel() }
+        VStack(spacing: 8) {
+            buttons
+            if server.baseURL == nil {
+                Text("No model loaded").font(.callout).foregroundStyle(.secondary)
             }
-            Spacer()
-            Button("Delete All", role: .destructive) { store.deleteAll() }
-                .tint(.red)
-                .disabled(!store.hasData || store.isBusy)
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 14)
+    }
+
+    private var buttons: some View {
+        HStack(spacing: 8) {
+            if store.isBusy {
+                Button(role: .destructive) { store.cancel() } label: {
+                    Text("Cancel").frame(maxWidth: .infinity)
+                }
+            } else {
+                Button { generate() } label: { Text("Generate").frame(maxWidth: .infinity) }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(!canGenerate)
+            }
+            Button { refresh() } label: { Text("Refresh").frame(maxWidth: .infinity) }
+                .disabled(!canRefresh)
+            Button { store.showAll() } label: { Text("Show All").frame(maxWidth: .infinity) }
+                .disabled(store.hidden.isEmpty)
+            Button(role: .destructive) { confirmDeleteAll = true } label: {
+                Text("Delete All").frame(maxWidth: .infinity)
+            }
+            .tint(.red)
+            .disabled(!store.hasData || store.isBusy)
+        }
     }
 
     private var canGenerate: Bool {
@@ -89,7 +106,9 @@ struct TrendsView: View {
         let series = store.series().filter { !store.hidden.contains($0.name) }
         return Group {
             if series.isEmpty {
-                emptyState
+                if store.hasData && store.hidden.isEmpty {
+                    Text("No trends").foregroundStyle(.secondary).padding(.top, 24)
+                }
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 24) {
@@ -106,27 +125,6 @@ struct TrendsView: View {
                 }
             }
         }
-    }
-
-    private var emptyState: some View {
-        VStack(spacing: 8) {
-            Image(systemName: "chart.line.uptrend.xyaxis")
-                .font(.system(size: 44)).foregroundStyle(.secondary)
-            Text(hint).foregroundStyle(.secondary).multilineTextAlignment(.center)
-        }
-        .frame(maxWidth: 380)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    private var hint: String {
-        if server.baseURL == nil { return "Load a model in Models first." }
-        if documents.parsedDocuments.isEmpty {
-            return "Parse documents (Medical Documents → Parse), then Generate."
-        }
-        if store.hasData {
-            return "No biomarkers with two or more dated measurements yet."
-        }
-        return "Click Generate to extract biomarker values and chart their trends."
     }
 
     private func statusView(_ text: String) -> some View {
@@ -177,7 +175,8 @@ private struct BiomarkerChart: View {
                     Image(systemName: "eye.slash")
                 }
                 .buttonStyle(.borderless)
-                .help("Hide this chart")
+                .help("Hide")
+                .accessibilityLabel("Hide")
             }
 
             Chart {

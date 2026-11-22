@@ -21,6 +21,7 @@ struct DocumentsView: View {
     @Environment(ModelStore.self) private var modelStore
     @Environment(SettingsStore.self) private var settings
     @State private var importing = false
+    @State private var confirmDeleteAll = false
     /// Result of the last upload attempt (refusal / failure).
     @State private var notice: String?
     private static let visionNotice = "Parsing needs a vision model."
@@ -132,6 +133,7 @@ struct DocumentsView: View {
                             .tint(.red)
                             .disabled(parser.isBusy)
                             .help("Delete")
+                            .accessibilityLabel("Delete")
                         }
                     }
                 } header: {
@@ -146,6 +148,12 @@ struct DocumentsView: View {
         }
         .frame(maxWidth: 620)
         .frame(maxWidth: .infinity)
+        .confirmationDialog(
+            "Delete all documents?", isPresented: $confirmDeleteAll, titleVisibility: .visible
+        ) {
+            Button("Delete All", role: .destructive) { purgeAll() }
+            Button("Cancel", role: .cancel) {}
+        }
         .fileImporter(
             isPresented: $importing,
             allowedContentTypes: DocumentStore.allowedTypes,
@@ -215,15 +223,13 @@ struct DocumentsView: View {
 
     private var toolbar: some View {
         HStack(spacing: 8) {
-            Spacer()
             Button { importing = true } label: {
-                Text("Upload").frame(width: 80)
+                Text("Upload").frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)
             .disabled(parser.isBusy || modelStore.isLoading)
-            .help("Upload lab reports")
-            Button(role: .destructive) { purgeAll() } label: {
-                Text("Delete All").frame(width: 80)
+            Button(role: .destructive) { confirmDeleteAll = true } label: {
+                Text("Delete All").frame(maxWidth: .infinity)
             }
             .tint(.red)
             .disabled(visibleFiles.isEmpty || parser.isBusy)
